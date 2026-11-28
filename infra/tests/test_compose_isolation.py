@@ -193,3 +193,37 @@ def test_conservative_memory_limits_fit_host_budget(
         assert full_total <= MAX_FULL_STACK_MEMORY_BYTES, (
             f"{label} full RAM {full_total} excede {MAX_FULL_STACK_MEMORY_BYTES}"
         )
+
+
+def test_web_non_root_read_only_tmpfs_writable_by_nginx(
+    dev_config: dict, prod_config: dict
+) -> None:
+    """Regresión #15: tmpfs de web debe ser escribible por uid/gid nginx (101:101)."""
+    web_dockerfile = (REPO_ROOT / "apps" / "web" / "Dockerfile").read_text(encoding="utf-8")
+    assert "FROM nginx:1.27-alpine" in web_dockerfile
+    assert "USER nginx" in web_dockerfile
+
+    for label, cfg in (("dev", dev_config), ("prod", prod_config)):
+        web = cfg["services"]["web"]
+        assert web.get("read_only") is True, f"{label}.web debe mantener read_only: true"
+        assert "no-new-privileges:true" in web.get("security_opt", [])
+
+        tmpfs_entries: dict[str, set[str]] = {}
+        for raw_entry in web.get("tmpfs", []):
+            path, _, raw_opts = str(raw_entry).partition(":")
+            opts = {opt.strip() for opt in raw_opts.split(",") if opt.strip()}
+            tmpfs_entries[path] = opts
+
+        for required_path in ("/var/cache/nginx", "/var/run"):
+            assert required_path in tmpfs_entries, (
+                f"{label}.web debe montar tmpfs en {required_path}"
+            )
+            opts = tmpfs_entries[required_path]
+            assert "uid=101" in opts and "gid=101" in opts, (
+                f"{label}.web tmpfs {required_path} debe asignar uid=101,gid=101 "
+                f"para USER nginx (actual: {sorted(opts)})"
+            )
+            assert any(opt.startswith("mode=07") or opt == "mode=1777" for opt in opts), (
+                f"{label}.web tmpfs {required_path} debe permitir escritura al propietario "
+                f"(actual: {sorted(opts)})"
+            )
