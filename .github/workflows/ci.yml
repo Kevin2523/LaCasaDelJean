@@ -59,11 +59,11 @@ jobs:
           docker compose --env-file infra/env/dev.env.example --profile hermes --profile tunnel config --quiet
           docker compose --env-file infra/env/prod.env.example --profile hermes --profile tunnel config --quiet
 
-      - name: Ejecutar pruebas de aislamiento Docker Compose DEV/PROD
+      - name: Ejecutar pruebas de aislamiento Docker Compose DEV/PROD y runner MCP DEV
         run: |
           python3 -m pip install --upgrade pip
           pip install pytest
-          pytest infra/tests/test_compose_isolation.py -v
+          pytest infra/tests/test_compose_isolation.py infra/tests/test_mcp_test_runner.py -v
 
   hermes-telegram-tests:
     name: Pruebas Plugin Hermes v0.23.4 y Flujos Telegram (F3-02/F3-03)
