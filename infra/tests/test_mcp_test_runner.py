@@ -105,11 +105,18 @@ def test_accepts_only_dev_test_db_and_uses_safe_docker_args(tmp_path: Path) -> N
     assert FAKE_SECRET not in result.stderr
 
     argv_lines = log_file.read_text(encoding="utf-8").splitlines()
-    assert FAKE_SECRET not in "\n".join(argv_lines), "Secret must never appear in docker argv"
+    argv_joined = "\n".join(argv_lines)
+    assert FAKE_SECRET not in argv_joined, "Secret must never appear in docker argv"
     assert "--rm" in argv_lines
     assert "--no-deps" in argv_lines
+    assert "--user" in argv_lines
+    assert "0:0" in argv_lines
     assert "-e" in argv_lines
     assert "DATABASE_URL" in argv_lines
     assert any(arg.endswith(":/workspace:ro") for arg in argv_lines)
+    assert "/opt/mcp-test-deps" in argv_lines
+    assert "--target /opt/mcp-test-deps" in argv_joined
+    assert "PYTHONPATH=/opt/mcp-test-deps" in argv_joined
+    assert "/tmp/mcp-test-deps" not in argv_joined
     assert "-k" in argv_lines
     assert "test_mcp" in argv_lines
