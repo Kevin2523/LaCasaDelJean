@@ -1,14 +1,13 @@
-name: lacasadeljean-v2
+name: ${COMPOSE_PROJECT_NAME:-lacasadeljean-v2}
 
 services:
   postgres:
     image: postgres:16-alpine
-    container_name: lcdj_postgres
     restart: unless-stopped
     environment:
       POSTGRES_DB: ${POSTGRES_DB:-lacasadeljean_v2}
       POSTGRES_USER: ${POSTGRES_USER:-lacasadeljean}
-      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en .env antes de iniciar}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en el archivo env antes de iniciar}
       TZ: ${TZ:-America/Bogota}
     volumes:
       - postgres_data:/var/lib/postgresql/data
@@ -26,29 +25,28 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.75"
-          memory: 512M
+          cpus: "${POSTGRES_CPU_LIMIT:-0.50}"
+          memory: ${POSTGRES_MEM_LIMIT:-256M}
 
   api:
     build:
       context: ./apps/api
       dockerfile: Dockerfile
-    container_name: lcdj_api
     restart: unless-stopped
     env_file:
-      - path: .env
+      - path: ${ENV_FILE:-.env}
         required: false
     environment:
       APP_ENV: ${APP_ENV:-development}
       LOG_LEVEL: ${LOG_LEVEL:-INFO}
-      DATABASE_URL: ${DATABASE_URL:?Define DATABASE_URL en .env antes de iniciar}
+      DATABASE_URL: ${DATABASE_URL:?Define DATABASE_URL en el archivo env antes de iniciar}
       MEDIA_ROOT: ${MEDIA_ROOT:-/app/storage/media}
       CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:4200,http://localhost:4200}
       HERMES_MCP_SHARED_SECRET: ${HERMES_MCP_SHARED_SECRET:-}
     ports:
       - "127.0.0.1:${API_PORT:-8000}:8000"
     volumes:
-      - ./storage/media:/app/storage/media
+      - media_data:/app/storage/media
     depends_on:
       postgres:
         condition: service_healthy
@@ -63,14 +61,13 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "1.00"
-          memory: 768M
+          cpus: "${API_CPU_LIMIT:-0.75}"
+          memory: ${API_MEM_LIMIT:-384M}
 
   web:
     build:
       context: ./apps/web
       dockerfile: Dockerfile
-    container_name: lcdj_web
     restart: unless-stopped
     ports:
       - "127.0.0.1:${WEB_PORT:-4200}:8080"
@@ -88,20 +85,19 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.75"
-          memory: 384M
+          cpus: "${WEB_CPU_LIMIT:-0.25}"
+          memory: ${WEB_MEM_LIMIT:-128M}
 
   mcp:
     build:
       context: ./services/mcp
       dockerfile: Dockerfile
-    container_name: lcdj_mcp
     profiles:
       - mcp
       - hermes
     restart: unless-stopped
     env_file:
-      - path: .env
+      - path: ${ENV_FILE:-.env}
         required: false
     environment:
       APP_ENV: ${APP_ENV:-development}
@@ -123,12 +119,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.50"
-          memory: 256M
+          cpus: "${MCP_CPU_LIMIT:-0.25}"
+          memory: ${MCP_MEM_LIMIT:-192M}
 
   hermes_init:
     image: alpine:3.20
-    container_name: lcdj_hermes_init
     profiles:
       - hermes
     restart: "no"
@@ -147,18 +142,17 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.25"
-          memory: 64M
+          cpus: "${HERMES_INIT_CPU_LIMIT:-0.25}"
+          memory: ${HERMES_INIT_MEM_LIMIT:-64M}
 
   hermes:
     image: nousresearch/hermes-agent:${HERMES_IMAGE_TAG:-v0.23.4}
-    container_name: lcdj_hermes
     profiles:
       - hermes
     restart: unless-stopped
     command: ["gateway", "run"]
     env_file:
-      - path: .env
+      - path: ${ENV_FILE:-.env}
         required: false
     environment:
       APP_ENV: ${APP_ENV:-development}
@@ -202,12 +196,11 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "1.50"
-          memory: 1536M
+          cpus: "${HERMES_CPU_LIMIT:-0.75}"
+          memory: ${HERMES_MEM_LIMIT:-512M}
 
   cloudflared:
     image: cloudflare/cloudflared:latest
-    container_name: lcdj_cloudflared
     profiles:
       - tunnel
     restart: unless-stopped
@@ -225,8 +218,8 @@ services:
     deploy:
       resources:
         limits:
-          cpus: "0.25"
-          memory: 128M
+          cpus: "${CLOUDFLARED_CPU_LIMIT:-0.25}"
+          memory: ${CLOUDFLARED_MEM_LIMIT:-96M}
 
 networks:
   db_internal:
@@ -237,4 +230,5 @@ networks:
 
 volumes:
   postgres_data:
+  media_data:
   hermes_data:
