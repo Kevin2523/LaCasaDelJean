@@ -227,3 +227,11 @@ def test_web_non_root_read_only_tmpfs_writable_by_nginx(
                 f"{label}.web tmpfs {required_path} debe permitir escritura al propietario "
                 f"(actual: {sorted(opts)})"
             )
+
+
+def test_smoke_dev_script_uses_public_products_endpoint_and_safe_env_read() -> None:
+    smoke_script = (REPO_ROOT / "infra" / "scripts" / "smoke_dev.sh").read_text(encoding="utf-8")
+    assert 'ENV_FILE="${1:-infra/env/dev.env}"' in smoke_script
+    assert "/api/v1/products" in smoke_script
+    assert "/api/v1/catalog/products" not in smoke_script
+    assert "source " not in smoke_script
