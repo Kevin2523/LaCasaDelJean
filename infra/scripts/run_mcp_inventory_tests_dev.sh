@@ -1,9 +1,15 @@
 #!/usr/bin/env bash
 # Safe, reproducible Docker-based runner for services/mcp/tests/test_mcp_inventory.py on Ubuntu DEV (Issue #15).
 #
-# Usage:
-#   DATABASE_URL='postgresql+psycopg://<user>:<pass>@postgres:5432/lacasadeljean_dev_test' \
-#     ./infra/scripts/run_mcp_inventory_tests_dev.sh [pytest args...]
+# Usage (derive DATABASE_URL in memory from infra/env/dev.env without printing
+# credentials or placing passwords in shell history / sudo argv):
+#   (
+#     set -euo pipefail
+#     base_url="$(awk -F= '/^[[:space:]]*DATABASE_URL[[:space:]]*=/{val=substr($0,index($0,"=")+1); gsub(/\r$/,"",val); gsub(/^[[:space:]]+|[[:space:]]+$/,"",val); gsub(/^["'\'']|["'\'']$/,"",val); last=val} END{print last}' infra/env/dev.env)"
+#     export DATABASE_URL="${base_url%/*}/lacasadeljean_dev_test"
+#     sudo --preserve-env=DATABASE_URL ./infra/scripts/run_mcp_inventory_tests_dev.sh
+#   )
+# Do NOT type database credentials inline on the command line.
 #
 # Safety guarantees:
 # - Rejects missing or non-test DATABASE_URL BEFORE starting Docker (fixtures run Alembic downgrade/upgrade).
