@@ -16,7 +16,11 @@
 # - Only allows database name 'lacasadeljean_dev_test' (never live DEV/PROD databases).
 # - Never prints DATABASE_URL or credentials in stdout, stderr, or container argv.
 # - Mounts the repository checkout read-only at /workspace:ro.
-# - Uses a disposable API container (--rm --no-deps) and installs missing MCP test deps into /tmp only.
+# - Uses a disposable API container (--rm --no-deps) and installs missing MCP
+#   test deps into a disposable executable anonymous volume (/opt/mcp-test-deps)
+#   because Compose tmpfs /tmp is mounted noexec (prevents .so mmap failures).
+# - Runs the disposable container as root (0:0) only to write to the anonymous
+#   volume; --rm cleans up both the container and anonymous volume on exit.
 # - Makes zero host apt/pip/venv changes and zero changes to live DEV database.
 
 set -euo pipefail
@@ -91,7 +95,9 @@ echo "[mcp-test-runner] Launching disposable '${COMPOSE_PROJECT_NAME}' api conta
   --rm \
   --no-deps \
   -T \
+  --user 0:0 \
   -v "${REPO_ROOT}:/workspace:ro" \
+  -v /opt/mcp-test-deps \
   -e DATABASE_URL \
   -e PYTHONDONTWRITEBYTECODE=1 \
   -e HOME=/tmp \
@@ -111,10 +117,10 @@ if parsed.scheme not in (\"postgresql+psycopg\", \"postgresql\") or db != \"laca
     sys.stderr.write(\"ERROR: Container DATABASE_URL guard rejected non-test database.\\n\")
     sys.exit(1)
 "
-    python -m pip install --no-cache-dir --quiet --target /tmp/mcp-test-deps \
+    python -m pip install --no-cache-dir --quiet --target /opt/mcp-test-deps \
       "mcp>=1.9.0,<2.0.0" \
       "pytest-asyncio>=0.24.0,<2.0.0"
-    PYTHONPATH=/tmp/mcp-test-deps pytest \
+    PYTHONPATH=/opt/mcp-test-deps pytest \
       -c /workspace/services/mcp/pyproject.toml \
       -o cache_dir=/tmp/pytest-cache \
       -v \
