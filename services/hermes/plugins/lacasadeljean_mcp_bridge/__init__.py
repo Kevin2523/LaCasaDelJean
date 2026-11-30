@@ -55,6 +55,8 @@ COMMONS_SEARCH = CommonsImageSearchProvider()
 PROPOSAL_TOOL_NAME = "propose_inventory_write"
 IMAGE_SEARCH_TOOL_NAME = "search_licensed_product_images"
 MODEL_EXPOSED_TOOLS: frozenset[str] = READ_ONLY_TOOLS | frozenset({PROPOSAL_TOOL_NAME, IMAGE_SEARCH_TOOL_NAME})
+DEFERRED_META_READ_TOOLS: frozenset[str] = frozenset({"tool_search", "tool_describe"})
+DEFERRED_META_CALL_TOOL = "tool_call"
 
 _CONFIRM_CANCEL_RE = re.compile(
     r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)\s+(prop_[a-fA-F0-9]+)\s*$",
@@ -428,7 +430,38 @@ def build_hooks_and_handlers(
     ) -> dict[str, Any] | None:
         """Official v0.23.4 pre_tool_call policy hook: block non-exposed tools, spoofing, unverified sessions."""
         canonical = normalize_tool_name(tool_name)
-        if canonical not in MODEL_EXPOSED_TOOLS:
+        if canonical in DEFERRED_META_READ_TOOLS:
+            pass
+        elif canonical == DEFERRED_META_CALL_TOOL:
+            raw_calls = args.get("calls") if isinstance(args, dict) else None
+            if not isinstance(raw_calls, list) or not raw_calls:
+                return {
+                    "action": "block",
+                    "message": "[TOOL_NOT_ALLOWED] tool_call requiere una lista no vacía de llamadas permitidas.",
+                }
+            for entry in raw_calls:
+                if not isinstance(entry, dict):
+                    return {
+                        "action": "block",
+                        "message": "[TOOL_NOT_ALLOWED] Entrada inválida en tool_call.",
+                    }
+                inner_name = str(entry.get("name") or "")
+                inner_canonical = normalize_tool_name(inner_name)
+                if inner_canonical not in MODEL_EXPOSED_TOOLS:
+                    return {
+                        "action": "block",
+                        "message": (
+                            f"[TOOL_NOT_ALLOWED] La herramienta '{inner_name}' no está expuesta al modelo. "
+                            f"Usa '{PROPOSAL_TOOL_NAME}' para proponer escrituras y esperar confirmación humana."
+                        ),
+                    }
+                inner_args = entry.get("arguments")
+                if isinstance(inner_args, dict):
+                    try:
+                        check_no_spoofed_arguments(inner_args)
+                    except BridgeSecurityError as exc:
+                        return {"action": "block", "message": f"[{exc.code}] {exc.message}"}
+        elif canonical not in MODEL_EXPOSED_TOOLS:
             return {
                 "action": "block",
                 "message": (

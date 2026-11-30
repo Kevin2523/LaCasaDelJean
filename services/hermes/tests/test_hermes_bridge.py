@@ -464,3 +464,62 @@ def test_init_hermes_config_script_execution(tmp_path: Path) -> None:
     r3 = subprocess.run([shell, script_path.as_posix()], env=env, capture_output=True, text=True, check=False)
     assert r3.returncode == 0, f"stdout={r3.stdout} stderr={r3.stderr}"
     assert target.read_text(encoding="utf-8") == template.read_text(encoding="utf-8")
+
+
+def test_pre_tool_call_supports_v0234_deferred_meta_tools_fail_closed() -> None:
+    """Reproduce Hermes v0.23.4 deferred tool discovery/dispatch (tool_describe/tool_search/tool_call)."""
+    _, on_pre_llm_call, on_pre_tool_call, _, _ = build_hooks_and_handlers(
+        config_provider=_make_config,
+        actor_registry=SessionActorRegistry(),
+    )
+
+    # Unverified session must STILL fail closed even for meta-tools
+    blocked_unverified = on_pre_tool_call(
+        "tool_search", {"queries": ["search_products"]}, session_id="sess-unverified"
+    )
+    assert blocked_unverified is not None
+    assert "SESSION_NOT_VERIFIED" in blocked_unverified["message"]
+
+    # Bind verified Telegram operator
+    assert on_pre_llm_call(
+        session_id="sess-v0234",
+        user_message="Busca los productos en DEV",
+        is_first_turn=True,
+        model="gpt-6.2-sol",
+        platform="telegram",
+        sender_id=ALLOWED_USER_A,
+    ) is None
+
+    # Read-only deferred discovery allowed
+    assert on_pre_tool_call("tool_describe", {"names": ["search_products"]}, session_id="sess-v0234") is None
+    assert on_pre_tool_call("tool_search", {"queries": ["search_products"]}, session_id="sess-v0234") is None
+
+    # tool_call dispatching to prefixed read-only tool allowed
+    assert on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "lacasadeljean_inventory__search_products", "arguments": {}}]},
+        session_id="sess-v0234",
+    ) is None
+
+    # tool_call dispatching to direct write tool or built-in tool MUST be blocked
+    blocked_write = on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "create_product_draft", "arguments": {"name": "X"}}]},
+        session_id="sess-v0234",
+    )
+    assert blocked_write is not None and "TOOL_NOT_ALLOWED" in blocked_write["message"]
+
+    blocked_builtin = on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "terminal", "arguments": {"command": "ls"}}]},
+        session_id="sess-v0234",
+    )
+    assert blocked_builtin is not None and "TOOL_NOT_ALLOWED" in blocked_builtin["message"]
+
+    # Spoofed arguments inside tool_call MUST be blocked
+    blocked_spoof = on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "lacasadeljean_inventory__search_products", "arguments": {"telegram_user_id": 999}}]},
+        session_id="sess-v0234",
+    )
+    assert blocked_spoof is not None and "SPOOFED_ARGUMENT" in blocked_spoof["message"]
