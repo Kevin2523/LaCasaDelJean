@@ -235,3 +235,17 @@ def test_smoke_dev_script_uses_public_products_endpoint_and_safe_env_read() -> N
     assert "/api/v1/products" in smoke_script
     assert "/api/v1/catalog/products" not in smoke_script
     assert "source " not in smoke_script
+
+
+def test_hermes_openai_codex_uses_compatible_model_default(
+    dev_config: dict, prod_config: dict
+) -> None:
+    incompatible_api_only_models = {"gpt-4.1-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
+    for label, cfg in (("dev", dev_config), ("prod", prod_config)):
+        env = cfg["services"]["hermes"]["environment"]
+        provider = env.get("HERMES_LLM_PROVIDER")
+        model = env.get("HERMES_MODEL")
+        assert provider == "openai-codex", f"{label}.hermes debe usar proveedor openai-codex"
+        assert model and model not in incompatible_api_only_models, (
+            f"{label}.hermes usa modelo incompatible con openai-codex: {model}"
+        )
