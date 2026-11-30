@@ -235,3 +235,11 @@ def test_smoke_dev_script_uses_public_products_endpoint_and_safe_env_read() -> N
     assert "/api/v1/products" in smoke_script
     assert "/api/v1/catalog/products" not in smoke_script
     assert "source " not in smoke_script
+
+
+def test_hermes_config_restricts_telegram_to_inventory_toolset() -> None:
+    cfg_text = (REPO_ROOT / "services" / "hermes" / "config" / "config.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "platform_toolsets:" in cfg_text
+    assert '    - "lacasadeljean_inventory"' in cfg_text
