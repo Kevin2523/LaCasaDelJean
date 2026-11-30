@@ -243,3 +243,8 @@ def test_hermes_config_restricts_telegram_to_inventory_toolset() -> None:
     )
     assert "platform_toolsets:" in cfg_text
     assert '    - "lacasadeljean_inventory"' in cfg_text
+    soul_text = (REPO_ROOT / "services" / "hermes" / "config" / "SOUL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "propose_inventory_write" in soul_text
+    assert "CONFIRMAR <proposal_id>" in soul_text
