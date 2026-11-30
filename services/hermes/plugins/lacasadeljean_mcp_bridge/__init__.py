@@ -63,6 +63,11 @@ _CONFIRM_CANCEL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_PROPOSE_DRAFT_RE = re.compile(
+    r"^\s*PROPONER\s+BORRADOR\s+([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)(?:\s*\|\s*([^\n]+))?\s*$",
+    re.IGNORECASE,
+)
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "search_products": {
         "name": "search_products",
@@ -298,7 +303,52 @@ def build_hooks_and_handlers(
         and never leaks a confirmation command to the LLM.
         """
         del session_key, message_id, kwargs
-        match = _CONFIRM_CANCEL_RE.match(text or "")
+        raw_text = text or ""
+        propose_match = _PROPOSE_DRAFT_RE.match(raw_text)
+        if propose_match:
+            try:
+                src = source if isinstance(source, dict) else {}
+                raw_user_id = src.get("user_id") if src.get("user_id") is not None else src.get("sender_id")
+                cfg = _cfg()
+                try:
+                    uid = parse_verified_telegram_sender(platform=platform, sender_id=raw_user_id)
+                    if not cfg.allowed_telegram_users or uid not in cfg.allowed_telegram_users:
+                        raise BridgeSecurityError(
+                            "USER_NOT_ALLOWED",
+                            f"El usuario de Telegram {uid} no está autorizado en TELEGRAM_ALLOWED_USERS.",
+                        )
+                    _validate_dm_source(src, uid)
+                except BridgeSecurityError as exc:
+                    return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
+
+                dm_session = _stable_dm_session(uid)
+                draft_args: dict[str, Any] = {
+                    "category_id": propose_match.group(1).strip(),
+                    "sku": propose_match.group(2).strip(),
+                    "slug": propose_match.group(3).strip(),
+                    "name": propose_match.group(4).strip(),
+                }
+                if propose_match.group(5) and propose_match.group(5).strip():
+                    draft_args["description"] = propose_match.group(5).strip()
+                try:
+                    prop = wf.create_proposal(
+                        telegram_user_id=uid,
+                        session_id=dm_session,
+                        action="create_product_draft",
+                        arguments=draft_args,
+                        source_modality="text",
+                        now=_now(),
+                    )
+                except WorkflowError as exc:
+                    return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
+                return {"action": "handled", "reply": prop.preview_text}
+            except Exception as exc:  # pragma: no cover - defensive fail-closed guard
+                return {
+                    "action": "handled",
+                    "reply": f"⛔ [PROPOSAL_INTERNAL_ERROR] Error al crear la propuesta: {exc}",
+                }
+
+        match = _CONFIRM_CANCEL_RE.match(raw_text)
         if not match:
             return None
 

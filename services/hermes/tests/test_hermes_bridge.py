@@ -523,3 +523,54 @@ def test_pre_tool_call_supports_v0234_deferred_meta_tools_fail_closed() -> None:
         session_id="sess-v0234",
     )
     assert blocked_spoof is not None and "SPOOFED_ARGUMENT" in blocked_spoof["message"]
+
+
+def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
+    """Deterministic PROPONER BORRADOR in post_gateway_admission mints a real prop_id without mutating inventory."""
+    import re
+
+    mcp_calls: list[httpx.Request] = []
+
+    def fake_mcp(request: httpx.Request) -> httpx.Response:
+        mcp_calls.append(request)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": "1", "result": {"structuredContent": {"ok": True}}})
+
+    on_post_admission, _, _, _, _ = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=SessionActorRegistry(),
+        transport=httpx.MockTransport(fake_mcp),
+    )
+
+    # Unauthorized user -> blocked fail-closed, 0 MCP calls
+    denied = on_post_admission(
+        platform="telegram",
+        source={"user_id": 999999, "chat_type": "dm", "chat_id": 999999},
+        text="PROPONER BORRADOR cat-1 | TEST-DEV-001 | jean-prueba-dev | Jean Prueba DEV",
+    )
+    assert denied is not None and denied["action"] == "handled"
+    assert "USER_NOT_ALLOWED" in denied["reply"]
+    assert len(mcp_calls) == 0
+
+    # Authorized user -> real prop_... ID + CONFIRMAR/CANCELAR, 0 MCP calls
+    proposed = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text="PROPONER BORRADOR cat-1 | TEST-DEV-001 | jean-prueba-dev | Jean Prueba DEV",
+    )
+    assert proposed is not None and proposed["action"] == "handled"
+    m = re.search(r"prop_[a-fA-F0-9]+", proposed["reply"])
+    assert m is not None, f"Expected real prop_id in reply: {proposed['reply']}"
+    prop_id = m.group(0)
+    assert f"CONFIRMAR {prop_id}" in proposed["reply"]
+    assert f"CANCELAR {prop_id}" in proposed["reply"]
+    assert len(mcp_calls) == 0
+
+    # Cancel -> 0 MCP calls
+    cancelled = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text=f"CANCELAR {prop_id}",
+    )
+    assert cancelled is not None and cancelled["action"] == "handled"
+    assert prop_id in cancelled["reply"]
+    assert len(mcp_calls) == 0
