@@ -469,8 +469,8 @@ def test_init_hermes_config_script_execution(tmp_path: Path) -> None:
 def test_pre_tool_call_supports_v0234_deferred_meta_tools_fail_closed() -> None:
     """Reproduce Hermes v0.23.4 deferred tool discovery/dispatch (tool_describe/tool_search/tool_call)."""
     _, on_pre_llm_call, on_pre_tool_call, _, _ = build_hooks_and_handlers(
-        config_provider=_make_config,
-        actor_registry=SessionActorRegistry(),
+        config=_make_config(),
+        session_registry=SessionActorRegistry(),
     )
 
     # Unverified session must STILL fail closed even for meta-tools
