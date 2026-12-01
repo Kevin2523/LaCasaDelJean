@@ -129,7 +129,7 @@ class TrustedApprovalStore:
 def normalize_tool_name(raw_tool_name: str) -> str:
     """Strip any namespace prefix (e.g. 'mcp_inventory_search_products' -> 'search_products')."""
     name = (raw_tool_name or "").strip()
-    for prefix in ("mcp_inventory_", "inventory:", "inventory."):
+    for prefix in ("lacasadeljean_inventory__", "mcp_inventory_", "inventory:", "inventory."):
         if name.startswith(prefix):
             return name[len(prefix) :]
     return name

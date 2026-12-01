@@ -464,3 +464,123 @@ def test_init_hermes_config_script_execution(tmp_path: Path) -> None:
     r3 = subprocess.run([shell, script_path.as_posix()], env=env, capture_output=True, text=True, check=False)
     assert r3.returncode == 0, f"stdout={r3.stdout} stderr={r3.stderr}"
     assert target.read_text(encoding="utf-8") == template.read_text(encoding="utf-8")
+
+
+def test_pre_tool_call_supports_v0234_deferred_meta_tools_fail_closed() -> None:
+    """Reproduce Hermes v0.23.4 deferred tool discovery/dispatch (tool_describe/tool_search/tool_call)."""
+    _, on_pre_llm_call, on_pre_tool_call, _, _ = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=SessionActorRegistry(),
+    )
+
+    # Unverified session must STILL fail closed even for meta-tools
+    blocked_unverified = on_pre_tool_call(
+        "tool_search", {"queries": ["search_products"]}, session_id="sess-unverified"
+    )
+    assert blocked_unverified is not None
+    assert "SESSION_NOT_VERIFIED" in blocked_unverified["message"]
+
+    # Bind verified Telegram operator
+    assert on_pre_llm_call(
+        session_id="sess-v0234",
+        user_message="Busca los productos en DEV",
+        is_first_turn=True,
+        model="gpt-6.2-sol",
+        platform="telegram",
+        sender_id=ALLOWED_USER_A,
+    ) is None
+
+    # Read-only deferred discovery allowed
+    assert on_pre_tool_call("tool_describe", {"names": ["search_products"]}, session_id="sess-v0234") is None
+    assert on_pre_tool_call("tool_search", {"queries": ["search_products"]}, session_id="sess-v0234") is None
+
+    # tool_call dispatching to prefixed read-only tool allowed
+    assert on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "lacasadeljean_inventory__search_products", "arguments": {}}]},
+        session_id="sess-v0234",
+    ) is None
+
+    # tool_call dispatching to direct write tool or built-in tool MUST be blocked
+    blocked_write = on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "create_product_draft", "arguments": {"name": "X"}}]},
+        session_id="sess-v0234",
+    )
+    assert blocked_write is not None and "TOOL_NOT_ALLOWED" in blocked_write["message"]
+
+    blocked_builtin = on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "terminal", "arguments": {"command": "ls"}}]},
+        session_id="sess-v0234",
+    )
+    assert blocked_builtin is not None and "TOOL_NOT_ALLOWED" in blocked_builtin["message"]
+
+    # Spoofed arguments inside tool_call MUST be blocked
+    blocked_spoof = on_pre_tool_call(
+        "tool_call",
+        {"calls": [{"name": "lacasadeljean_inventory__search_products", "arguments": {"telegram_user_id": 999}}]},
+        session_id="sess-v0234",
+    )
+    assert blocked_spoof is not None and "IDENTITY_SPOOFING_BLOCKED" in blocked_spoof["message"]
+
+
+def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
+    """Deterministic PROPONER BORRADOR in post_gateway_admission mints a real prop_id without mutating inventory."""
+    import re
+
+    mcp_calls: list[httpx.Request] = []
+
+    def fake_mcp(request: httpx.Request) -> httpx.Response:
+        mcp_calls.append(request)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": "1", "result": {"structuredContent": {"ok": True}}})
+
+    on_post_admission, _, _, _, _ = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=SessionActorRegistry(),
+        transport=httpx.MockTransport(fake_mcp),
+    )
+
+    # Unauthorized user -> blocked fail-closed, 0 MCP calls
+    denied = on_post_admission(
+        platform="telegram",
+        source={"user_id": 999999, "chat_type": "dm", "chat_id": 999999},
+        text="PROPONER BORRADOR cat-1 | TEST-DEV-001 | jean-prueba-dev | Jean Prueba DEV",
+    )
+    assert denied is not None and denied["action"] == "handled"
+    assert "USER_NOT_ALLOWED" in denied["reply"]
+    assert len(mcp_calls) == 0
+
+    # Authorized user -> real prop_... ID + CONFIRMAR/CANCELAR, 0 MCP calls
+    proposed = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text="PROPONER BORRADOR cat-1 | TEST-DEV-001 | jean-prueba-dev | Jean Prueba DEV",
+    )
+    assert proposed is not None and proposed["action"] == "handled"
+    m = re.search(r"prop_[a-fA-F0-9]+", proposed["reply"])
+    assert m is not None, f"Expected real prop_id in reply: {proposed['reply']}"
+    prop_id = m.group(0)
+    assert f"CONFIRMAR {prop_id}" in proposed["reply"]
+    assert f"CANCELAR {prop_id}" in proposed["reply"]
+    assert len(mcp_calls) == 0
+
+    # Cancel -> 0 MCP calls
+    cancelled = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text=f"CANCELAR {prop_id}",
+    )
+    assert cancelled is not None and cancelled["action"] == "handled"
+    assert prop_id in cancelled["reply"]
+    assert len(mcp_calls) == 0
+
+    # Bare CONFIRMAR without prop_id -> handled fail-closed, never falls through to LLM
+    bare = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text="confirmar",
+    )
+    assert bare is not None and bare["action"] == "handled"
+    assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
+    assert len(mcp_calls) == 0

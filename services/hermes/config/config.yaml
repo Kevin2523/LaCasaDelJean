@@ -41,3 +41,10 @@ stt:
 plugins:
   enabled:
     - "lacasadeljean-mcp-bridge"
+
+# Restringe Telegram exclusivamente al toolset del plugin de inventario para
+# evitar herramientas nativas/diferidas (tool_search/tool_describe/tool_call)
+# que son bloqueadas por pre_tool_call (TOOL_NOT_ALLOWED).
+platform_toolsets:
+  telegram:
+    - "lacasadeljean_inventory"

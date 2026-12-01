@@ -237,6 +237,19 @@ def test_smoke_dev_script_uses_public_products_endpoint_and_safe_env_read() -> N
     assert "source " not in smoke_script
 
 
+def test_hermes_config_restricts_telegram_to_inventory_toolset() -> None:
+    cfg_text = (REPO_ROOT / "services" / "hermes" / "config" / "config.yaml").read_text(
+        encoding="utf-8"
+    )
+    assert "platform_toolsets:" in cfg_text
+    assert '    - "lacasadeljean_inventory"' in cfg_text
+    soul_text = (REPO_ROOT / "services" / "hermes" / "config" / "SOUL.md").read_text(
+        encoding="utf-8"
+    )
+    assert "propose_inventory_write" in soul_text
+    assert "CONFIRMAR <proposal_id>" in soul_text
+
+
 def test_hermes_openai_codex_uses_compatible_model_default(
     dev_config: dict, prod_config: dict
 ) -> None:
