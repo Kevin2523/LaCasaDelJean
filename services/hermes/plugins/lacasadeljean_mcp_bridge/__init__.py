@@ -381,10 +381,13 @@ def build_hooks_and_handlers(
 
             m_stock = _PROPOSE_STOCK_RE.match(raw)
             if m_stock:
+                raw_mtype = m_stock.group(3).strip().lower()
+                if raw_mtype == "initial_stock":
+                    raw_mtype = "initial_load"
                 s_args: dict[str, Any] = {
                     "variant_id": m_stock.group(1).strip(),
                     "direction": m_stock.group(2).strip().lower(),
-                    "movement_type": m_stock.group(3).strip(),
+                    "movement_type": raw_mtype,
                     "quantity": int(m_stock.group(4).strip()),
                 }
                 return "record_stock_movement", s_args, "text", None
@@ -528,6 +531,25 @@ def build_hooks_and_handlers(
                     "action": "handled",
                     "reply": f"⛔ Error al ejecutar {proposal_id}: [{err.get('code', 'MCP_ERROR')}] {err.get('message', '')}",
                 }
+
+            inner = result.get("result")
+            if isinstance(inner, dict):
+                if inner.get("isError"):
+                    content_list = inner.get("content") or []
+                    err_text = ""
+                    if isinstance(content_list, list) and content_list and isinstance(content_list[0], dict):
+                        err_text = str(content_list[0].get("text") or "")[:240]
+                    return {
+                        "action": "handled",
+                        "reply": f"⛔ Error al ejecutar {proposal_id}: [MCP_TOOL_ERROR] {err_text}",
+                    }
+                structured = inner.get("structuredContent")
+                if isinstance(structured, dict) and structured.get("ok") is False:
+                    err = structured.get("error") or {}
+                    return {
+                        "action": "handled",
+                        "reply": f"⛔ Error al ejecutar {proposal_id}: [{err.get('code', 'MCP_TOOL_ERROR')}] {err.get('message', '')}",
+                    }
 
             return {
                 "action": "handled",
