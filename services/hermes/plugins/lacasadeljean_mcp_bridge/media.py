@@ -275,6 +275,7 @@ def default_allowed_image_cache_dirs(env: dict[str, str] | None = None) -> tuple
     hermes_home = Path((src.get("HERMES_HOME") or "/opt/data").strip())
     return (
         hermes_home / "cache" / "images",
+        hermes_home / "cache" / "documents" / "native-inputs",
         hermes_home / "image_cache",
         hermes_home / "native-inputs",
     )
