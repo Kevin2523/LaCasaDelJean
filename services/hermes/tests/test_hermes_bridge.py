@@ -584,3 +584,45 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
     assert bare is not None and bare["action"] == "handled"
     assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
     assert len(mcp_calls) == 0
+
+
+def test_deterministic_variant_price_stock_photo_status_in_gateway() -> None:
+    """All remaining deterministic PROPONER commands mint real prop_ids fail-closed without mutating inventory."""
+    import re
+
+    mcp_calls: list[dict[str, Any]] = []
+
+    def fake_mcp(request: httpx.Request) -> httpx.Response:
+        mcp_calls.append({"url": str(request.url)})
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": "1", "result": {"ok": True}})
+
+    on_post_admission, _, _, _, _ = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=SessionActorRegistry(),
+        transport=httpx.MockTransport(fake_mcp),
+    )
+
+    src = {"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A}
+    commands = [
+        ("PROPONER VARIANTE prod-1 | SKU-32-AZ | 32 | Azul", "create_variant"),
+        ("PROPONER PRECIO prod-1 | 39.99 | 49.99", "set_product_price"),
+        ("PROPONER STOCK var-1 | in | initial_stock | 10", "record_stock_movement"),
+        ("PROPONER ESTADO prod-1 | published", "set_product_publication_status"),
+        ("PROPONER ESTADO prod-1 | archived", "set_product_publication_status"),
+    ]
+    for cmd, expected_op in commands:
+        res = on_post_admission(platform="telegram", source=src, text=cmd)
+        assert res is not None and res["action"] == "handled", f"Not handled: {cmd}"
+        assert expected_op in res["reply"], f"Missing {expected_op} in {res['reply']}"
+        m = re.search(r"prop_[a-fA-F0-9]+", res["reply"])
+        assert m is not None, f"Missing prop_id for {cmd}: {res['reply']}"
+
+    # PROPONER FOTO without a staged Telegram photo MUST fail closed
+    photo_fail = on_post_admission(
+        platform="telegram",
+        source=src,
+        text="PROPONER FOTO prod-1 | original | latest | true",
+    )
+    assert photo_fail is not None and photo_fail["action"] == "handled"
+    assert "⛔" in photo_fail["reply"]
+    assert len(mcp_calls) == 0
