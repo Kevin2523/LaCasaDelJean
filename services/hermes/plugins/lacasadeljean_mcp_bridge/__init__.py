@@ -59,12 +59,12 @@ DEFERRED_META_READ_TOOLS: frozenset[str] = frozenset({"tool_search", "tool_descr
 DEFERRED_META_CALL_TOOL = "tool_call"
 
 _CONFIRM_CANCEL_RE = re.compile(
-    r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)\s+(prop_[a-fA-F0-9]+)\s*$",
+    r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)\s+[\[<`'\"]?(prop_[a-fA-F0-9]+)[\]>`'\"]?\s*\.?\s*$",
     re.IGNORECASE,
 )
 
 _BARE_CONFIRM_CANCEL_RE = re.compile(
-    r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)\s*$",
+    r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)(?:\s+.*)?$",
     re.IGNORECASE,
 )
 
