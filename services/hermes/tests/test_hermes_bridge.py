@@ -606,6 +606,9 @@ def test_deterministic_variant_price_stock_photo_status_in_gateway() -> None:
     commands = [
         ("PROPONER VARIANTE prod-1 | SKU-32-AZ | 32 | Azul", "create_variant"),
         ("PROPONER PRECIO prod-1 | 39.99 | 49.99", "set_product_price"),
+        ("PROPONER PRECIO prod-1 | 25.00.", "set_product_price"),
+        ("PROPONER PRECIO prod-1 | B/.25.00", "set_product_price"),
+        ("PROPONER PRECIO prod-1 | 25,00", "set_product_price"),
         ("PROPONER STOCK var-1 | in | initial_stock | 10", "record_stock_movement"),
         ("PROPONER ESTADO prod-1 | published", "set_product_publication_status"),
         ("PROPONER ESTADO prod-1 | archived", "set_product_publication_status"),
