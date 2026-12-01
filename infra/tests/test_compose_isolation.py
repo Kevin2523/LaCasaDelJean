@@ -248,3 +248,17 @@ def test_hermes_config_restricts_telegram_to_inventory_toolset() -> None:
     )
     assert "propose_inventory_write" in soul_text
     assert "CONFIRMAR <proposal_id>" in soul_text
+
+
+def test_hermes_openai_codex_uses_compatible_model_default(
+    dev_config: dict, prod_config: dict
+) -> None:
+    incompatible_api_only_models = {"gpt-4.1-mini", "gpt-4.1", "gpt-4o", "gpt-4o-mini"}
+    for label, cfg in (("dev", dev_config), ("prod", prod_config)):
+        env = cfg["services"]["hermes"]["environment"]
+        provider = env.get("HERMES_LLM_PROVIDER")
+        model = env.get("HERMES_MODEL")
+        assert provider == "openai-codex", f"{label}.hermes debe usar proveedor openai-codex"
+        assert model and model not in incompatible_api_only_models, (
+            f"{label}.hermes usa modelo incompatible con openai-codex: {model}"
+        )
