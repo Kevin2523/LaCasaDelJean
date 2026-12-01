@@ -575,14 +575,33 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
     assert prop_id in cancelled["reply"]
     assert len(mcp_calls) == 0
 
-    # Bare CONFIRMAR without prop_id -> handled fail-closed, never falls through to LLM
-    bare = on_post_admission(
+    # Bare or malformed CONFIRMAR without valid prop_id -> handled fail-closed, never falls through to LLM
+    for bad_confirm in ("confirmar", "CONFIRMAR prop_invalido_xyz", "cancelar algo"):
+        bare = on_post_admission(
+            platform="telegram",
+            source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+            text=bad_confirm,
+        )
+        assert bare is not None and bare["action"] == "handled"
+        assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
+    assert len(mcp_calls) == 0
+
+    # Bracketed [prop_id] in lowercase -> accepted cleanly without falling through to LLM
+    prop2 = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
-        text="confirmar",
+        text="PROPONER BORRADOR cat-1 | TEST-DEV-BRACKET | jean-bracket | Jean Bracket",
     )
-    assert bare is not None and bare["action"] == "handled"
-    assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
+    assert prop2 is not None and prop2["action"] == "handled"
+    m2 = re.search(r"prop_[a-fA-F0-9]+", prop2["reply"])
+    assert m2 is not None
+    cancelled_bracket = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text=f"cancelar [{m2.group(0)}]",
+    )
+    assert cancelled_bracket is not None and cancelled_bracket["action"] == "handled"
+    assert m2.group(0) in cancelled_bracket["reply"]
     assert len(mcp_calls) == 0
 
 
