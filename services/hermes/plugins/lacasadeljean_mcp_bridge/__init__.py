@@ -73,6 +73,31 @@ _PROPOSE_DRAFT_RE = re.compile(
     re.IGNORECASE,
 )
 
+_PROPOSE_VARIANT_RE = re.compile(
+    r"^\s*PROPONER\s+VARIANTE\s+([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)(?:\s*\|\s*([^\n]+))?\s*$",
+    re.IGNORECASE,
+)
+
+_PROPOSE_PRICE_RE = re.compile(
+    r"^\s*PROPONER\s+PRECIO\s+([^|\n]+?)\s*\|\s*([^|\n]+?)(?:\s*\|\s*([^\n]+))?\s*$",
+    re.IGNORECASE,
+)
+
+_PROPOSE_STOCK_RE = re.compile(
+    r"^\s*PROPONER\s+STOCK\s+([^|\n]+?)\s*\|\s*(in|out)\s*\|\s*([^|\n]+?)\s*\|\s*(\d+)\s*$",
+    re.IGNORECASE,
+)
+
+_PROPOSE_PHOTO_RE = re.compile(
+    r"^\s*PROPONER\s+FOTO\s+([^|\n]+?)\s*\|\s*(original|pillow_optimize)(?:\s*\|\s*([^|\n]+?))?(?:\s*\|\s*(true|false))?\s*$",
+    re.IGNORECASE,
+)
+
+_PROPOSE_STATUS_RE = re.compile(
+    r"^\s*PROPONER\s+ESTADO\s+([^|\n]+?)\s*\|\s*(draft|published|archived)\s*$",
+    re.IGNORECASE,
+)
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "search_products": {
         "name": "search_products",
@@ -309,8 +334,79 @@ def build_hooks_and_handlers(
         """
         del session_key, message_id, kwargs
         raw_text = (text or "").strip().strip("'\"`")
-        propose_match = _PROPOSE_DRAFT_RE.match(raw_text)
-        if propose_match:
+
+        def _parse_deterministic_proposal(
+            raw: str,
+        ) -> tuple[str, dict[str, Any], str, dict[str, Any] | None] | None:
+            m_draft = _PROPOSE_DRAFT_RE.match(raw)
+            if m_draft:
+                d_args: dict[str, Any] = {
+                    "category_id": m_draft.group(1).strip(),
+                    "sku": m_draft.group(2).strip(),
+                    "slug": m_draft.group(3).strip(),
+                    "name": m_draft.group(4).strip(),
+                }
+                if m_draft.group(5) and m_draft.group(5).strip():
+                    d_args["description"] = m_draft.group(5).strip()
+                return "create_product_draft", d_args, "text", None
+
+            m_var = _PROPOSE_VARIANT_RE.match(raw)
+            if m_var:
+                v_args: dict[str, Any] = {
+                    "product_id": m_var.group(1).strip(),
+                    "sku": m_var.group(2).strip(),
+                    "size": m_var.group(3).strip(),
+                    "color": m_var.group(4).strip(),
+                }
+                if m_var.group(5) and m_var.group(5).strip():
+                    v_args["color_hex"] = m_var.group(5).strip()
+                return "create_variant", v_args, "text", None
+
+            m_price = _PROPOSE_PRICE_RE.match(raw)
+            if m_price:
+                p_args: dict[str, Any] = {
+                    "product_id": m_price.group(1).strip(),
+                    "amount_pab": m_price.group(2).strip(),
+                }
+                if m_price.group(3) and m_price.group(3).strip():
+                    p_args["compare_at_pab"] = m_price.group(3).strip()
+                return "set_product_price", p_args, "text", None
+
+            m_stock = _PROPOSE_STOCK_RE.match(raw)
+            if m_stock:
+                s_args: dict[str, Any] = {
+                    "variant_id": m_stock.group(1).strip(),
+                    "direction": m_stock.group(2).strip().lower(),
+                    "movement_type": m_stock.group(3).strip(),
+                    "quantity": int(m_stock.group(4).strip()),
+                }
+                return "record_stock_movement", s_args, "text", None
+
+            m_photo = _PROPOSE_PHOTO_RE.match(raw)
+            if m_photo:
+                ph_args: dict[str, Any] = {
+                    "product_id": m_photo.group(1).strip(),
+                    "is_primary": (m_photo.group(4) or "true").strip().lower() == "true",
+                }
+                photo_meta = {
+                    "photo_choice": m_photo.group(2).strip().lower(),
+                    "staged_attachment_id": (m_photo.group(3) or "latest").strip(),
+                }
+                return "attach_product_photo", ph_args, "photo", photo_meta
+
+            m_status = _PROPOSE_STATUS_RE.match(raw)
+            if m_status:
+                st_args: dict[str, Any] = {
+                    "product_id": m_status.group(1).strip(),
+                    "publication_status": m_status.group(2).strip().lower(),
+                }
+                return "set_product_publication_status", st_args, "text", None
+
+            return None
+
+        parsed_proposal = _parse_deterministic_proposal(raw_text)
+        if parsed_proposal is not None:
+            action_name, proposal_args, modality, photo_meta = parsed_proposal
             try:
                 src = source if isinstance(source, dict) else {}
                 raw_user_id = src.get("user_id") if src.get("user_id") is not None else src.get("sender_id")
@@ -327,24 +423,26 @@ def build_hooks_and_handlers(
                     return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
 
                 dm_session = _stable_dm_session(uid)
-                draft_args: dict[str, Any] = {
-                    "category_id": propose_match.group(1).strip(),
-                    "sku": propose_match.group(2).strip(),
-                    "slug": propose_match.group(3).strip(),
-                    "name": propose_match.group(4).strip(),
-                }
-                if propose_match.group(5) and propose_match.group(5).strip():
-                    draft_args["description"] = propose_match.group(5).strip()
                 try:
+                    if action_name == "attach_product_photo" and photo_meta is not None:
+                        proposal_args = _apply_photo_choice(
+                            photo_meta,
+                            proposal_args,
+                            staged_registry=staged_registry,
+                            commons_provider=commons,
+                            telegram_user_id=uid,
+                            dm_session_id=dm_session,
+                            now=_now(),
+                        )
                     prop = wf.create_proposal(
                         telegram_user_id=uid,
                         session_id=dm_session,
-                        action="create_product_draft",
-                        arguments=draft_args,
-                        source_modality="text",
+                        action=action_name,
+                        arguments=proposal_args,
+                        source_modality=modality,
                         now=_now(),
                     )
-                except WorkflowError as exc:
+                except (MediaPolicyError, WorkflowError) as exc:
                     return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
                 return {"action": "handled", "reply": prop.preview_text}
             except Exception as exc:  # pragma: no cover - defensive fail-closed guard
