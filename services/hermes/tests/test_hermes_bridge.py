@@ -574,3 +574,13 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
     assert cancelled is not None and cancelled["action"] == "handled"
     assert prop_id in cancelled["reply"]
     assert len(mcp_calls) == 0
+
+    # Bare CONFIRMAR without prop_id -> handled fail-closed, never falls through to LLM
+    bare = on_post_admission(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
+        text="confirmar",
+    )
+    assert bare is not None and bare["action"] == "handled"
+    assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
+    assert len(mcp_calls) == 0

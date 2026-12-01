@@ -63,6 +63,11 @@ _CONFIRM_CANCEL_RE = re.compile(
     re.IGNORECASE,
 )
 
+_BARE_CONFIRM_CANCEL_RE = re.compile(
+    r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)\s*$",
+    re.IGNORECASE,
+)
+
 _PROPOSE_DRAFT_RE = re.compile(
     r"^\s*PROPONER\s+BORRADOR\s+([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)(?:\s*\|\s*([^\n]+))?\s*$",
     re.IGNORECASE,
@@ -350,6 +355,14 @@ def build_hooks_and_handlers(
 
         match = _CONFIRM_CANCEL_RE.match(raw_text)
         if not match:
+            if _BARE_CONFIRM_CANCEL_RE.match(raw_text):
+                return {
+                    "action": "handled",
+                    "reply": (
+                        "⛔ [PROPOSAL_ID_REQUIRED] Debes incluir el ID exacto de la propuesta: "
+                        "responde `CONFIRMAR prop_<id>` o `CANCELAR prop_<id>`."
+                    ),
+                }
             return None
 
         try:
