@@ -303,7 +303,7 @@ def build_hooks_and_handlers(
         and never leaks a confirmation command to the LLM.
         """
         del session_key, message_id, kwargs
-        raw_text = text or ""
+        raw_text = (text or "").strip().strip("'\"`")
         propose_match = _PROPOSE_DRAFT_RE.match(raw_text)
         if propose_match:
             try:
