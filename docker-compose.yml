@@ -70,7 +70,7 @@ services:
       dockerfile: Dockerfile
     restart: unless-stopped
     ports:
-      - "127.0.0.1:${WEB_PORT:-4200}:8080"
+      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-4200}:8080"
     depends_on:
       - api
     networks:
