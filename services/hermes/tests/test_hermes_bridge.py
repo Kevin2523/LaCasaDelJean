@@ -522,7 +522,7 @@ def test_pre_tool_call_supports_v0234_deferred_meta_tools_fail_closed() -> None:
         {"calls": [{"name": "lacasadeljean_inventory__search_products", "arguments": {"telegram_user_id": 999}}]},
         session_id="sess-v0234",
     )
-    assert blocked_spoof is not None and "SPOOFED_ARGUMENT" in blocked_spoof["message"]
+    assert blocked_spoof is not None and "IDENTITY_SPOOFING_BLOCKED" in blocked_spoof["message"]
 
 
 def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
