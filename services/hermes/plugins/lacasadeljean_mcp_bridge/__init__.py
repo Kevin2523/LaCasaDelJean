@@ -364,12 +364,19 @@ def build_hooks_and_handlers(
 
             m_price = _PROPOSE_PRICE_RE.match(raw)
             if m_price:
+                def _clean_pab(val: str) -> str:
+                    cleaned = re.sub(r"^(?:B/\.?|PAB|\$)\s*", "", val.strip(), flags=re.IGNORECASE)
+                    cleaned = cleaned.rstrip(".,; ")
+                    if "," in cleaned and "." not in cleaned:
+                        cleaned = cleaned.replace(",", ".")
+                    return cleaned
+
                 p_args: dict[str, Any] = {
                     "product_id": m_price.group(1).strip(),
-                    "amount_pab": m_price.group(2).strip(),
+                    "amount_pab": _clean_pab(m_price.group(2)),
                 }
                 if m_price.group(3) and m_price.group(3).strip():
-                    p_args["compare_at_pab"] = m_price.group(3).strip()
+                    p_args["compare_at_pab"] = _clean_pab(m_price.group(3))
                 return "set_product_price", p_args, "text", None
 
             m_stock = _PROPOSE_STOCK_RE.match(raw)
