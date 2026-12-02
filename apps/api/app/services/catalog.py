@@ -700,7 +700,7 @@ def create_complete_product(
             request_id=request_id,
         )
         if v_in.initial_stock > 0:
-            inventory_service.record_stock_movement(
+            inventory_service.execute_stock_movement(
                 session,
                 StockMovementCreate(
                     variant_id=variant_out.id,
