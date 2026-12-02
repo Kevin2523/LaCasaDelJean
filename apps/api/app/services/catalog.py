@@ -653,7 +653,7 @@ def create_complete_product(
     request_id: str | None = None,
 ) -> ProductDetail:
     """Atomically create product + variant(s) + PAB price + initial stock + optional publication in one transaction."""
-    from app.models.enums import StockMovementDirection, StockMovementType
+    from app.models.enums import StockDirection, StockMovementType
     from app.schemas.inventory import StockMovementCreate
     from app.services import inventory as inventory_service
 
@@ -704,7 +704,7 @@ def create_complete_product(
                 session,
                 StockMovementCreate(
                     variant_id=variant_out.id,
-                    direction=StockMovementDirection.IN,
+                    direction=StockDirection.IN,
                     movement_type=StockMovementType.INITIAL_LOAD,
                     quantity=v_in.initial_stock,
                     idempotency_key=f"{payload.idempotency_key}:v{idx}",
