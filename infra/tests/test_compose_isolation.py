@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -261,4 +262,28 @@ def test_hermes_openai_codex_uses_compatible_model_default(
         assert provider == "openai-codex", f"{label}.hermes debe usar proveedor openai-codex"
         assert model and model not in incompatible_api_only_models, (
             f"{label}.hermes usa modelo incompatible con openai-codex: {model}"
+        )
+
+
+def test_nginx_and_env_upload_limits_match_fastapi_limit() -> None:
+    """Nginx client_max_body_size y MAX_UPLOAD_MB deben ser coherentes con FastAPI (5 MiB)."""
+    catalog_py = (
+        REPO_ROOT / "apps" / "api" / "app" / "services" / "catalog.py"
+    ).read_text(encoding="utf-8")
+    assert "MAX_IMAGE_UPLOAD_BYTES = 5 * 1024 * 1024" in catalog_py
+
+    nginx_conf = (REPO_ROOT / "apps" / "web" / "nginx.conf").read_text(encoding="utf-8")
+    match = re.search(r"^\s*client_max_body_size\s+(\d+)\s*([mMkK])\s*;", nginx_conf, re.MULTILINE)
+    assert match is not None, "apps/web/nginx.conf debe definir client_max_body_size explícito"
+    size_val = int(match.group(1))
+    unit = match.group(2).lower()
+    size_bytes = size_val * (1024 * 1024 if unit == "m" else 1024)
+    assert size_bytes > 5 * 1024 * 1024, (
+        "client_max_body_size en Nginx debe superar 5 MiB para permitir overhead multipart/form-data"
+    )
+
+    for rel_path in (".env.example", "infra/env/dev.env.example", "infra/env/prod.env.example"):
+        env_text = (REPO_ROOT / rel_path).read_text(encoding="utf-8")
+        assert re.search(r"^MAX_UPLOAD_MB=5\s*$", env_text, re.MULTILINE), (
+            f"{rel_path} debe declarar MAX_UPLOAD_MB=5 coherente con FastAPI (sin contradicción)"
         )
