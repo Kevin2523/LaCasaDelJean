@@ -9,7 +9,9 @@
 - **Acceso público:** HTTPS obligatorio mediante **Cloudflare Tunnel** (`cloudflared` en `docker-compose.yml` con perfil `tunnel`, o túnel dedicado del host).
 - **Por qué no HTTP plano:** Las rutas `/admin`, `/api/v1/auth/login` y los tokens JWT de administrador nunca deben viajar en texto claro sobre HTTP plano en internet.
 - **Dominio HTTPS público confirmado:** `https://lacasadeljean.mena.date` (definido en `infra/env/prod.env.example`, `CORS_ORIGINS` e `infra/cloudflared/config.example.yml`). No modificar DNS ni túnel real hasta la ventana de cutover aprobada.
-- **Enrutamiento recomendado:** `https://lacasadeljean.mena.date` → `http://web:8080` (Nginx en `web` ya proxya `/api/`, `/media/` y `/health` hacia `api:8000` dentro de la red interna `app_edge`).
+- **Topologías de origen para Cloudflare Tunnel (elegir según dónde corre `cloudflared`):**
+  - **Conector `cloudflared` en el mismo host Ubuntu (reuso del túnel del host; `APPROVED_PROFILES` sin `tunnel`):** apuntar la ruta pública de `lacasadeljean.mena.date` a `http://127.0.0.1:4202` (puerto loopback de `web` en `prod.env`).
+  - **Conector `cloudflared` dentro de la red Docker PROD (`app_edge`, `APPROVED_PROFILES=tunnel`):** apuntar a `http://web:8080` (Nginx en `web` proxya `/api/`, `/media/` y `/health` hacia `api:8000`). **Nunca** usar `127.0.0.1` si `cloudflared` corre dentro de otro contenedor o en otro host.
 - **Gate de smoke HTTPS:** Mantener `ENABLE_PUBLIC_HTTPS_SMOKE=false` mientras la ruta pública DNS/Cloudflare no esté activa; habilitar `ENABLE_PUBLIC_HTTPS_SMOKE=true` solo cuando `https://lacasadeljean.mena.date` esté enrutado y verificado.
 
 ---

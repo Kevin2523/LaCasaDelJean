@@ -214,7 +214,7 @@ set -euo pipefail
 if [[ "$1" == "pull" ]]; then
   exit 0
 elif [[ "$1" == "image" && "$2" == "inspect" ]]; then
-  echo "$4"
+  echo "${{@: -1}}"
 elif [[ "$1" == "compose" ]]; then
   shift
   profiles=""
