@@ -1,0 +1,18 @@
+[Unit]
+Description=La Casa del Jean V2 PROD - Pull & Deploy Seguro desde GHCR
+Documentation=file:///opt/lacasadeljean/prod/docs/runbook-prod-cicd-autodeploy.md
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=/opt/lacasadeljean/prod
+Environment=ENABLE_AUTO_DEPLOY=false
+Environment=REQUIRE_BACKUP_CHECK=true
+EnvironmentFile=-/etc/lacasadeljean/prod-autodeploy.env
+ExecStart=/opt/lacasadeljean/prod/infra/scripts/deploy_prod_from_registry.sh /opt/lacasadeljean/prod/infra/env/prod.env
+StandardOutput=journal
+StandardError=journal
+SyslogIdentifier=lacasadeljean-prod-deploy
+TimeoutStartSec=600

@@ -1,0 +1,12 @@
+[Unit]
+Description=Temporizador periódico para despliegue automático seguro de La Casa del Jean V2 PROD
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=3min
+RandomizedDelaySec=15s
+Persistent=true
+Unit=lacasadeljean-prod-deploy.service
+
+[Install]
+WantedBy=timers.target

@@ -1,0 +1,168 @@
+name: Release PROD Images (GHCR + Immutable Manifest)
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: "Publicar imágenes en GHCR y crear release manifest (false = solo build)"
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+  packages: write
+
+jobs:
+  verify:
+    name: Ejecutar suite completa CI antes de construir imágenes
+    uses: ./.github/workflows/ci.yml
+
+  build-and-push:
+    name: Build & Push ${{ matrix.service }}
+    needs: verify
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - service: api
+            context: ./apps/api
+            dockerfile: ./apps/api/Dockerfile
+          - service: web
+            context: ./apps/web
+            dockerfile: ./apps/web/Dockerfile
+          - service: mcp
+            context: ./services/mcp
+            dockerfile: ./services/mcp/Dockerfile
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
+      image_ref: ${{ steps.meta.outputs.image_ref }}
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Preparar nombre de imagen en minúsculas
+        id: meta
+        run: |
+          OWNER_LC="$(printf '%s' '${{ github.repository_owner }}' | tr '[:upper:]' '[:lower:]')"
+          SHORT_SHA="${GITHUB_SHA::12}"
+          IMAGE_NAME="ghcr.io/${OWNER_LC}/lacasadeljean-${{ matrix.service }}"
+          echo "image_name=${IMAGE_NAME}" >> "$GITHUB_OUTPUT"
+          echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          echo "image_ref=${IMAGE_NAME}:sha-${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+
+      - name: Configurar Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Login en GHCR
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build y Push de imagen versionada (${{ matrix.service }})
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: ${{ matrix.context }}
+          file: ${{ matrix.dockerfile }}
+          push: ${{ github.event_name == 'push' || inputs.publish == true }}
+          tags: |
+            ${{ steps.meta.outputs.image_name }}:sha-${{ steps.meta.outputs.short_sha }}
+            ${{ steps.meta.outputs.image_name }}:prod
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Guardar digest inmutable de ${{ matrix.service }}
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
+        run: |
+          mkdir -p release-outputs
+          DIGEST="${{ steps.build.outputs.digest }}"
+          if [[ ! "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "ERROR: digest inválido para ${{ matrix.service }}: '${DIGEST}'"
+            exit 1
+          fi
+          echo "${{ steps.meta.outputs.image_name }}@${DIGEST}" > "release-outputs/${{ matrix.service }}.digest"
+
+      - name: Subir digest parcial
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: digest-${{ matrix.service }}
+          path: release-outputs/${{ matrix.service }}.digest
+
+  publish-manifest:
+    name: Generar manifest inmutable de release
+    needs: build-and-push
+    if: ${{ github.event_name == 'push' || inputs.publish == true }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repositorio
+        uses: actions/checkout@v4
+
+      - name: Descargar digests de imágenes
+        uses: actions/download-artifact@v4
+        with:
+          pattern: digest-*
+          path: release-outputs
+          merge-multiple: true
+
+      - name: Generar release-manifest.json y release.env
+        run: |
+          set -euo pipefail
+          API_DIGEST="$(tr -d '[:space:]' < release-outputs/api.digest)"
+          WEB_DIGEST="$(tr -d '[:space:]' < release-outputs/web.digest)"
+          MCP_DIGEST="$(tr -d '[:space:]' < release-outputs/mcp.digest)"
+          SHORT_SHA="${GITHUB_SHA::12}"
+          BUILT_AT="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+
+          cat > release-manifest.json <<EOF
+          {
+            "schema_version": 1,
+            "version": "sha-${SHORT_SHA}",
+            "git_sha": "${GITHUB_SHA}",
+            "git_ref": "${GITHUB_REF_NAME}",
+            "built_at_utc": "${BUILT_AT}",
+            "images": {
+              "api": "${API_DIGEST}",
+              "web": "${WEB_DIGEST}",
+              "mcp": "${MCP_DIGEST}"
+            }
+          }
+          EOF
+
+          cat > release.env <<EOF
+          RELEASE_VERSION=sha-${SHORT_SHA}
+          RELEASE_SHA=${GITHUB_SHA}
+          API_IMAGE=${API_DIGEST}
+          WEB_IMAGE=${WEB_DIGEST}
+          MCP_IMAGE=${MCP_DIGEST}
+          EOF
+
+          sha256sum release-manifest.json release.env > SHA256SUMS
+          cat release-manifest.json
+
+      - name: Subir release-manifest.json, release.env y SHA256SUMS
+        uses: actions/upload-artifact@v4
+        with:
+          name: prod-release-manifest-${{ github.sha }}
+          path: |
+            release-manifest.json
+            release.env
+            SHA256SUMS
+
+      - name: Publicar GitHub Release con manifest (solo push a main)
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="prod-${GITHUB_SHA::12}"
+          gh release create "${TAG}" release-manifest.json release.env SHA256SUMS \
+            --title "PROD Release ${TAG}" \
+            --notes "Imágenes inmutables GHCR construidas y verificadas desde main (${GITHUB_SHA})." \
+            --target "${GITHUB_SHA}"
