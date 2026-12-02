@@ -27,6 +27,7 @@ READ_ONLY_TOOLS: frozenset[str] = frozenset(
 WRITE_TOOLS: frozenset[str] = frozenset(
     {
         "create_product_draft",
+        "create_complete_product",
         "create_variant",
         "attach_product_photo",
         "set_product_price",
@@ -163,6 +164,44 @@ def build_scoped_payload(tool_name: str, arguments: dict[str, Any]) -> dict[str,
         return {
             "product_id": arguments["product_id"],
             "publication_status": arguments["publication_status"],
+        }
+    if tool_name == "create_complete_product":
+        try:
+            normalized_amount = f"{Decimal(str(arguments['amount_pab'])):.2f}"
+            raw_compare = arguments.get("compare_at_pab")
+            normalized_compare = f"{Decimal(str(raw_compare)):.2f}" if raw_compare is not None else None
+        except (InvalidOperation, KeyError) as exc:
+            raise BridgeSecurityError("INVALID_PRICE", f"Monto PAB inválido: {exc}") from exc
+        raw_variants = arguments.get("variants")
+        if not isinstance(raw_variants, list) or not raw_variants:
+            raise BridgeSecurityError("INVALID_VARIANTS", "Se requiere al menos una variante.")
+        norm_variants = [
+            {
+                "sku": str(v["sku"]),
+                "size": str(v["size"]),
+                "color": str(v["color"]),
+                "color_hex": v.get("color_hex"),
+                "barcode": v.get("barcode"),
+                "initial_stock": int(v.get("initial_stock", 0)),
+            }
+            for v in raw_variants
+        ]
+        image_b64 = arguments.get("image_base64")
+        return {
+            "category_id": arguments["category_id"],
+            "sku": arguments["sku"],
+            "name": arguments["name"],
+            "slug": arguments["slug"],
+            "description": arguments.get("description"),
+            "amount_pab": normalized_amount,
+            "compare_at_pab": normalized_compare,
+            "variants": norm_variants,
+            "publication_status": str(arguments.get("publication_status") or "draft"),
+            "image_b64_sha256": (
+                hashlib.sha256(str(image_b64).encode("utf-8")).hexdigest()
+                if image_b64
+                else None
+            ),
         }
     raise BridgeSecurityError("UNSUPPORTED_WRITE_TOOL", f"Herramienta de escritura no reconocida: {tool_name}")
 
