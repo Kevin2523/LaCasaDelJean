@@ -596,16 +596,35 @@ def update_product(
         setattr(product, field, value)
 
     action = "updated"
+    published_draft_variants: list[Variant] = []
     if new_status is not None and new_status.value != product.publication_status:
         product.publication_status = new_status.value
         if new_status == PublicationStatus.PUBLISHED:
-            product.published_at = product.published_at or utcnow()
+            now = utcnow()
+            product.published_at = product.published_at or now
             action = "published"
+            for variant in product.variants:
+                if variant.publication_status == PublicationStatus.DRAFT.value:
+                    variant.publication_status = PublicationStatus.PUBLISHED.value
+                    variant.updated_at = now
+                    published_draft_variants.append(variant)
         elif new_status == PublicationStatus.ARCHIVED:
             action = "archived"
 
     product.updated_at = utcnow()
     _flush_or_conflict(session, "Product update conflicts with an existing sku or slug.")
+
+    for variant in published_draft_variants:
+        _record_audit(
+            session,
+            actor_user_id=actor_user_id,
+            entity_type="variant",
+            entity_id=variant.id,
+            action="published",
+            before_state={"publication_status": PublicationStatus.DRAFT.value},
+            after_state={"publication_status": PublicationStatus.PUBLISHED.value},
+            request_id=request_id,
+        )
 
     _record_audit(
         session,
