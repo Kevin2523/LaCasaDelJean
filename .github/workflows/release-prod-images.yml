@@ -79,11 +79,18 @@ jobs:
           cache-to: type=gha,mode=max
 
       - name: Guardar digest inmutable de ${{ matrix.service }}
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
         run: |
           mkdir -p release-outputs
-          echo "${{ steps.meta.outputs.image_name }}@${{ steps.build.outputs.digest }}" > "release-outputs/${{ matrix.service }}.digest"
+          DIGEST="${{ steps.build.outputs.digest }}"
+          if [[ ! "${DIGEST}" =~ ^sha256:[a-f0-9]{64}$ ]]; then
+            echo "ERROR: digest inválido para ${{ matrix.service }}: '${DIGEST}'"
+            exit 1
+          fi
+          echo "${{ steps.meta.outputs.image_name }}@${DIGEST}" > "release-outputs/${{ matrix.service }}.digest"
 
       - name: Subir digest parcial
+        if: ${{ github.event_name == 'push' || inputs.publish == true }}
         uses: actions/upload-artifact@v4
         with:
           name: digest-${{ matrix.service }}
@@ -92,6 +99,7 @@ jobs:
   publish-manifest:
     name: Generar manifest inmutable de release
     needs: build-and-push
+    if: ${{ github.event_name == 'push' || inputs.publish == true }}
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repositorio
@@ -136,15 +144,17 @@ jobs:
           MCP_IMAGE=${MCP_DIGEST}
           EOF
 
+          sha256sum release-manifest.json release.env > SHA256SUMS
           cat release-manifest.json
 
-      - name: Subir release-manifest.json y release.env
+      - name: Subir release-manifest.json, release.env y SHA256SUMS
         uses: actions/upload-artifact@v4
         with:
           name: prod-release-manifest-${{ github.sha }}
           path: |
             release-manifest.json
             release.env
+            SHA256SUMS
 
       - name: Publicar GitHub Release con manifest (solo push a main)
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
@@ -152,7 +162,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           TAG="prod-${GITHUB_SHA::12}"
-          gh release create "${TAG}" release-manifest.json release.env \
+          gh release create "${TAG}" release-manifest.json release.env SHA256SUMS \
             --title "PROD Release ${TAG}" \
             --notes "Imágenes inmutables GHCR construidas y verificadas desde main (${GITHUB_SHA})." \
             --target "${GITHUB_SHA}"
