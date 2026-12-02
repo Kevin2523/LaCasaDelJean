@@ -468,7 +468,8 @@ class StagedPhotoRegistry:
         staged: list[StagedPhoto] = []
         candidates: list[tuple[float, str]] = []
 
-        for allowed_dir in self._allowed_dirs:
+        for raw_root in self._roots():
+            allowed_dir = Path(raw_root)
             if not allowed_dir.is_dir() or allowed_dir.is_symlink():
                 continue
             try:

@@ -697,7 +697,7 @@ def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_p
     cached_img = cache_dir / "img_native_test.jpg"
     cached_img.write_bytes(jpeg_bytes)
 
-    staged = StagedPhotoRegistry(allowed_dirs=(cache_dir,))
+    staged = StagedPhotoRegistry(allowed_roots=(cache_dir,))
     registry = SessionActorRegistry()
     _, pre_llm, _, _, handlers = build_hooks_and_handlers(
         config=_make_config(),
