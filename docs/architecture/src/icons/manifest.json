@@ -1,0 +1,78 @@
+{
+  "angular": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/angular.svg",
+    "file": "angular.svg",
+    "bytes": 1168
+  },
+  "nginx": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/nginx.svg",
+    "file": "nginx.svg",
+    "bytes": 1027
+  },
+  "fastapi": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/fastapi.svg",
+    "file": "fastapi.svg",
+    "bytes": 280
+  },
+  "postgresql": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/postgresql.svg",
+    "file": "postgresql.svg",
+    "bytes": 3944
+  },
+  "docker": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/docker.svg",
+    "file": "docker.svg",
+    "bytes": 1488
+  },
+  "ubuntu": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/ubuntu.svg",
+    "file": "ubuntu.svg",
+    "bytes": 507
+  },
+  "telegram": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/telegram.svg",
+    "file": "telegram.svg",
+    "bytes": 1199
+  },
+  "openai": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/openai.svg",
+    "file": "openai.svg",
+    "bytes": 2430,
+    "dark_file": "openai_dark.svg",
+    "dark_url": "https://svgl.app/library/openai_dark.svg"
+  },
+  "github": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/github_light.svg",
+    "file": "github.svg",
+    "bytes": 997,
+    "dark_file": "github_dark.svg",
+    "dark_url": "https://svgl.app/library/github_dark.svg"
+  },
+  "githubactions": {
+    "source": "gilbarbara",
+    "url": "https://cdn.jsdelivr.net/gh/gilbarbara/logos/logos/github-actions.svg",
+    "file": "githubactions.svg",
+    "bytes": 6915
+  },
+  "cloudflare": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/cloudflare.svg",
+    "file": "cloudflare.svg",
+    "bytes": 1473
+  },
+  "python": {
+    "source": "svgl",
+    "url": "https://svgl.app/library/python.svg",
+    "file": "python.svg",
+    "bytes": 1126
+  }
+}
