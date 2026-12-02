@@ -697,7 +697,7 @@ async def _run_complete_product_photo_and_atomicity(env_stack) -> None:
     build_mcp_app = env_stack["build_mcp_app"]
     session_factory = env_stack["session_factory"]
     media_root = env_stack["media_root"]
-    category_id = env_stack["ids"]["category_id"]
+    category_id = env_stack["category_id"]
 
     img = Image.new("RGB", (60, 80), color=(25, 60, 120))
     exif = img.getexif()
