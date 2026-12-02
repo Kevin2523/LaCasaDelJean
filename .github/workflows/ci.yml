@@ -48,7 +48,7 @@ jobs:
       - name: Verificar ausencia de archivos con secretos versionados
         run: |
           set -euo pipefail
-          if git ls-files | grep -vE '^(\.env\.example|infra/env/.*\.env\.example)$' | grep -E '(^\.env$|^\.env\.|^infra/env/.*\.env$|infra/cloudflared/.*\.json$|infra/cloudflared/config\.yml$)'; then
+          if git ls-files | grep -vE '^(\.env\.example|infra/env/.*\.env\.example|infra/systemd/.*\.env\.example)$' | grep -E '(^\.env$|^\.env\.|^infra/env/.*\.env$|^infra/systemd/.*\.env$|\.token$|infra/cloudflared/.*\.json$|infra/cloudflared/config\.yml$)'; then
             echo "ERROR: Se detectaron archivos sensibles versionados en Git."
             exit 1
           fi
@@ -60,6 +60,7 @@ jobs:
           docker compose --env-file .env.example --profile hermes --profile tunnel config --quiet
           docker compose --env-file infra/env/dev.env.example --profile hermes --profile tunnel config --quiet
           docker compose --env-file infra/env/prod.env.example --profile hermes --profile tunnel config --quiet
+          docker compose -f docker-compose.yml -f docker-compose.prod.yml --env-file infra/env/prod.env.example --profile hermes --profile tunnel config --quiet
 
       - name: Ejecutar pruebas de infraestructura (Compose, MCP runner, diagrama)
         run: |
