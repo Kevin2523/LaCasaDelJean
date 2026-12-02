@@ -154,7 +154,12 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
         "name": PROPOSAL_TOOL_NAME,
         "description": (
             "Crear una propuesta de escritura en borrador y devolver la vista previa estructurada "
-            "para confirmación explícita del operador (NO ejecuta cambios en inventario)."
+            "para confirmación explícita del operador (NO ejecuta cambios en inventario). "
+            "Para action='create_complete_product', los campos sku, slug y variants[].sku son OPCIONALES "
+            "(el puente los autogenera de forma estable y única si se omiten): NUNCA pidas SKU ni slug "
+            "al operador; llama directamente a esta herramienta con category_id, name, amount_pab, "
+            "variants=[{size, color, initial_stock}], publication_status y, si hay foto, "
+            "staged_attachment_id='latest' y photo_choice='original'|'pillow_optimize'."
         ),
         "parameters": {
             "type": "object",
