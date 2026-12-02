@@ -780,7 +780,7 @@ async def _run_complete_product_photo_and_atomicity(env_stack) -> None:
                 prod = db.scalar(select(Product).where(Product.sku == "LDJ-COMPLETE-001"))
                 assert prod is not None and prod.publication_status == "published"
                 price = db.scalar(select(Price).where(Price.product_id == prod.id))
-                assert price is not None and str(price.amount) == "44.50"
+                assert price is not None and str(price.amount_pab) == "44.50"
                 bal = db.scalar(select(StockBalance).where(StockBalance.variant_id == uuid.UUID(data["variants"][0]["id"])))
                 assert bal is not None and bal.quantity == 7
 
