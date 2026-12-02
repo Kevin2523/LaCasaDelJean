@@ -659,7 +659,7 @@ def test_consolidated_create_complete_product_proposal_single_confirmation() -> 
     )
     assert pre_llm(session_id="sess-one-step", conversation_id="conv-1", platform="telegram", sender_id=ALLOWED_USER_A) is None
 
-    raw = handlers[PROPOSAL_TOOL_NAME](
+    raw = handlers["propose_inventory_write"](
         {
             "action": "create_complete_product",
             "arguments": {
