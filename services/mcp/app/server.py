@@ -604,6 +604,29 @@ def create_mcp_app(
                     else None
                 ),
             }
+            if image_base64 is not None:
+                if not filename or not content_type:
+                    return _format_error(
+                        "INVALID_IMAGE",
+                        "filename y content_type son obligatorios cuando se adjunta image_base64.",
+                    )
+                try:
+                    decoded_img = base64.b64decode(image_base64, validate=True)
+                except (ValueError, TypeError) as exc:
+                    return _format_error("INVALID_IMAGE", f"image_base64 inválido: {exc}")
+                if not decoded_img:
+                    return _format_error("INVALID_IMAGE", "El archivo de imagen está vacío.")
+                if len(decoded_img) > 5 * 1024 * 1024:
+                    return _format_error(
+                        "INVALID_IMAGE",
+                        "La imagen excede el tamaño máximo permitido de 5 MB.",
+                    )
+                if content_type.lower().strip() not in {"image/jpeg", "image/png", "image/webp"}:
+                    return _format_error(
+                        "INVALID_IMAGE",
+                        "Formato de imagen no soportado. Usa JPEG, PNG o WebP.",
+                    )
+
             await _verify_and_consume_approval(
                 approval_proof=approval_proof,
                 actor=actor,
@@ -630,18 +653,31 @@ def create_mcp_app(
                     request_id=req_id,
                 )
                 if image_base64 and filename and content_type:
-                    raw_bytes = base64.b64decode(image_base64, validate=True)
-                    await api_client.upload_product_image(
-                        bearer_token=token,
-                        product_id=str(created["id"]),
-                        filename=filename,
-                        content_type=content_type,
-                        content=raw_bytes,
-                        is_primary=True,
-                        display_order=0,
-                        request_id=req_id,
-                    )
-                    created = await api_client.get_product_admin(
+                    try:
+                        await api_client.attach_product_photo(
+                            bearer_token=token,
+                            product_id=str(created["id"]),
+                            image_base64=image_base64,
+                            filename=filename,
+                            content_type=content_type,
+                            is_primary=True,
+                            display_order=0,
+                            request_id=req_id,
+                        )
+                    except Exception:
+                        # Compensación segura: si falla la subida de foto tras crear el producto,
+                        # archivarlo para no dejar un producto incompleto activo o publicado.
+                        try:
+                            await api_client.set_product_publication_status(
+                                bearer_token=token,
+                                product_id=str(created["id"]),
+                                publication_status="archived",
+                                request_id=req_id,
+                            )
+                        except Exception:
+                            pass
+                        raise
+                    created = await api_client.get_product_detail(
                         bearer_token=token,
                         product_id=str(created["id"]),
                         request_id=req_id,
