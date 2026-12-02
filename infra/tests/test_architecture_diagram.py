@@ -41,6 +41,10 @@ def test_diagram_reflects_real_dev_vs_prod_and_no_secrets():
         "app_edge",
         "db_internal",
         "v0.23.4",
+        "long polling HTTPS",
+        "CI pruebas (sin CD)",
+        "deploy manual SSH",
+        "PR futuro a main (revisor)",
         "no enruta DEV",
         "No desplegado",
     ):

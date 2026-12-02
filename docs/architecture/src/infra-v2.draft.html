@@ -78,7 +78,7 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 
 @media (max-width: 720px) { .head { grid-template-columns: 1fr; align-items:start; } .lede { max-width:none; } }
 
 .scroller { overflow-x: auto; border: 1px solid var(--color-rule-2); border-radius: var(--radius-card); }
-.canvas { position: relative; width: 1160px; height: 700px; background: var(--color-paper);
+.canvas { position: relative; width: 1160px; height: 716px; background: var(--color-paper);
   background-image:
     linear-gradient(var(--color-rule) 1px, transparent 1px),
     linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
@@ -123,7 +123,7 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 
 .node .name span, .node .role span { background: var(--color-veil); backdrop-filter: blur(1.5px);
   padding: 0 var(--space-xs); border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
-svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-events:none; }
+svg.edges { position:absolute; inset:0; width:1160px; height:716px; pointer-events:none; }
 .e  { stroke: var(--color-accent); stroke-width:1.6; fill:none; }
 .n  { stroke: var(--color-neutral); stroke-width:1.4; fill:none; }
 .dash { stroke-dasharray:4 5; }
@@ -191,7 +191,7 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
     </div>
 
     <!-- CI / GitHub -->
-    <div class="group gb" style="left:224px; top:474px; width:444px; height:190px;">
+    <div class="group gb" style="left:224px; top:474px; width:444px; height:200px;">
       <div class="g-label">
         <img class="lt" src="%%ICON_github%%" alt=""><img class="dk" src="%%ICON_github_dark%%" alt="">
         GitHub · PRs &amp; CI
@@ -199,7 +199,7 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
     </div>
 
     <!-- Future PROD (Prepared, NOT Deployed) -->
-    <div class="group gp" style="left:904px; top:32px; width:228px; height:632px;">
+    <div class="group gp" style="left:904px; top:32px; width:228px; height:642px;">
       <div class="g-label">
         PROD Futuro
         <span class="badge prod">No desplegado</span>
@@ -217,7 +217,7 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
     </div>
 
     <!-- EDGES ============================================================= -->
-    <svg class="edges" viewBox="0 0 1160 700" aria-hidden="true">
+    <svg class="edges" viewBox="0 0 1160 716" aria-hidden="true">
       <defs>
         <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
           <path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/>
@@ -234,9 +234,9 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
       <path class="e" d="M600 158 H738" marker-end="url(#ar)"/>
       <text class="el a" x="669" y="150" text-anchor="middle">SQLAlchemy</text>
 
-      <!-- Bot/Agent primary flow: Telegram -> Hermes -> MCP -> FastAPI -->
-      <path class="e" d="M140 348 H304" marker-end="url(#ar)"/>
-      <text class="el a" x="222" y="340" text-anchor="middle">egress HTTPS</text>
+      <!-- Bot/Agent primary flow: Hermes <-> Telegram (long polling egress HTTPS) -> MCP -> FastAPI -->
+      <path class="e" d="M304 348 H140" marker-start="url(#ar)" marker-end="url(#ar)"/>
+      <text class="el a" x="222" y="340" text-anchor="middle">long polling HTTPS</text>
 
       <path class="e" d="M376 348 H528" marker-end="url(#ar)"/>
       <text class="el a" x="452" y="340" text-anchor="middle">MCP :8010</text>
@@ -248,15 +248,15 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
       <path class="n" d="M304 366 H196 V538 H140" marker-end="url(#ar)"/>
       <text class="el" x="196" y="458" text-anchor="middle">OAuth</text>
 
-      <!-- CI / Deploy dashed flows -->
+      <!-- CI / Manual Deploy / Future PR flows -->
       <path class="n dash" d="M376 554 H528" marker-end="url(#ar)"/>
-      <text class="el" x="452" y="546" text-anchor="middle">PR checks</text>
+      <text class="el" x="452" y="546" text-anchor="middle">CI pruebas (sin CD)</text>
 
-      <path class="n dash" d="M564 518 V460" marker-end="url(#ar)"/>
-      <text class="el" x="574" y="492" text-anchor="start">deploy develop</text>
+      <path class="n dash" d="M366 518 V460" marker-end="url(#ar)"/>
+      <text class="el" x="376" y="492" text-anchor="start">deploy manual SSH</text>
 
-      <path class="n dash" d="M600 554 H898" marker-end="url(#ar)"/>
-      <text class="el" x="774" y="546" text-anchor="middle">PR futuro a main</text>
+      <path class="n dash" d="M340 628 V652 H898" marker-end="url(#ar)"/>
+      <text class="el" x="774" y="644" text-anchor="middle">PR futuro a main (revisor)</text>
     </svg>
 
     <!-- NODES ============================================================= -->

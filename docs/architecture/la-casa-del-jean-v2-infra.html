@@ -78,7 +78,7 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 
 @media (max-width: 720px) { .head { grid-template-columns: 1fr; align-items:start; } .lede { max-width:none; } }
 
 .scroller { overflow-x: auto; border: 1px solid var(--color-rule-2); border-radius: var(--radius-card); }
-.canvas { position: relative; width: 1160px; height: 700px; background: var(--color-paper);
+.canvas { position: relative; width: 1160px; height: 716px; background: var(--color-paper);
   background-image:
     linear-gradient(var(--color-rule) 1px, transparent 1px),
     linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
@@ -123,7 +123,7 @@ h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 
 .node .name span, .node .role span { background: var(--color-veil); backdrop-filter: blur(1.5px);
   padding: 0 var(--space-xs); border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
 
-svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-events:none; }
+svg.edges { position:absolute; inset:0; width:1160px; height:716px; pointer-events:none; }
 .e  { stroke: var(--color-accent); stroke-width:1.6; fill:none; }
 .n  { stroke: var(--color-neutral); stroke-width:1.4; fill:none; }
 .dash { stroke-dasharray:4 5; }
@@ -191,7 +191,7 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
     </div>
 
     <!-- CI / GitHub -->
-    <div class="group gb" style="left:224px; top:474px; width:444px; height:190px;">
+    <div class="group gb" style="left:224px; top:474px; width:444px; height:200px;">
       <div class="g-label">
         <img class="lt" src="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMTAyNCAxMDI0IiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHdpZHRoPSIxMDI0IiBoZWlnaHQ9IjEwMjQiIGZpbGw9Im5vbmUiPjxwYXRoIGZpbGw9IiMxYjFmMjMiIGZpbGwtcnVsZT0iZXZlbm9kZCIgZD0iTTUxMiAwQzIyOS4xMiAwIDAgMjI5LjEyIDAgNTEyYzAgMjI2LjU2IDE0Ni41NiA0MTcuOTIgMzUwLjA4IDQ4NS43NiAyNS42IDQuNDggMzUuMi0xMC44OCAzNS4yLTI0LjMyIDAtMTIuMTYtLjY0LTUyLjQ4LS42NC05NS4zNi0xMjguNjQgMjMuNjgtMTYxLjkyLTMxLjM2LTE3Mi4xNi02MC4xNi01Ljc2LTE0LjcyLTMwLjcyLTYwLjE2LTUyLjQ4LTcyLjMyLTE3LjkyLTkuNi00My41Mi0zMy4yOC0uNjQtMzMuOTIgNDAuMzItLjY0IDY5LjEyIDM3LjEyIDc4LjcyIDUyLjQ4IDQ2LjA4IDc3LjQ0IDExOS42OCA1NS42OCAxNDkuMTIgNDIuMjQgNC40OC0zMy4yOCAxNy45Mi01NS42OCAzMi42NC02OC40OC0xMTMuOTItMTIuOC0yMzIuOTYtNTYuOTYtMjMyLjk2LTI1Mi44IDAtNTUuNjggMTkuODQtMTAxLjc2IDUyLjQ4LTEzNy42LTUuMTItMTIuOC0yMy4wNC02NS4yOCA1LjEyLTEzNS42OCAwIDAgNDIuODgtMTMuNDQgMTQwLjggNTIuNDggNDAuOTYtMTEuNTIgODQuNDgtMTcuMjggMTI4LTE3LjI4czg3LjA0IDUuNzYgMTI4IDE3LjI4Yzk3LjkyLTY2LjU2IDE0MC44LTUyLjQ4IDE0MC44LTUyLjQ4IDI4LjE2IDcwLjQgMTAuMjQgMTIyLjg4IDUuMTIgMTM1LjY4IDMyLjY0IDM1Ljg0IDUyLjQ4IDgxLjI4IDUyLjQ4IDEzNy42IDAgMTk2LjQ4LTExOS42OCAyNDAtMjMzLjYgMjUyLjggMTguNTYgMTYgMzQuNTYgNDYuNzIgMzQuNTYgOTQuNzIgMCA2OC40OC0uNjQgMTIzLjUyLS42NCAxNDAuOCAwIDEzLjQ0IDkuNiAyOS40NCAzNS4yIDI0LjMyQzg3Ny40NCA5MjkuOTIgMTAyNCA3MzcuOTIgMTAyNCA1MTIgMTAyNCAyMjkuMTIgNzk0Ljg4IDAgNTEyIDAiIGNsaXAtcnVsZT0iZXZlbm9kZCIvPjwvc3ZnPg==" alt=""><img class="dk" src="data:image/svg+xml;base64,PHN2ZyB2aWV3Qm94PSIwIDAgMTAyNCAxMDI0IiBmaWxsPSJub25lIiB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciPgo8cGF0aCBmaWxsLXJ1bGU9ImV2ZW5vZGQiIGNsaXAtcnVsZT0iZXZlbm9kZCIgZD0iTTggMEMzLjU4IDAgMCAzLjU4IDAgOEMwIDExLjU0IDIuMjkgMTQuNTMgNS40NyAxNS41OUM1Ljg3IDE1LjY2IDYuMDIgMTUuNDIgNi4wMiAxNS4yMUM2LjAyIDE1LjAyIDYuMDEgMTQuMzkgNi4wMSAxMy43MkM0IDE0LjA5IDMuNDggMTMuMjMgMy4zMiAxMi43OEMzLjIzIDEyLjU1IDIuODQgMTEuODQgMi41IDExLjY1QzIuMjIgMTEuNSAxLjgyIDExLjEzIDIuNDkgMTEuMTJDMy4xMiAxMS4xMSAzLjU3IDExLjcgMy43MiAxMS45NEM0LjQ0IDEzLjE1IDUuNTkgMTIuODEgNi4wNSAxMi42QzYuMTIgMTIuMDggNi4zMyAxMS43MyA2LjU2IDExLjUzQzQuNzggMTEuMzMgMi45MiAxMC42NCAyLjkyIDcuNThDMi45MiA2LjcxIDMuMjMgNS45OSAzLjc0IDUuNDNDMy42NiA1LjIzIDMuMzggNC40MSAzLjgyIDMuMzFDMy44MiAzLjMxIDQuNDkgMy4xIDYuMDIgNC4xM0M2LjY2IDMuOTUgNy4zNCAzLjg2IDguMDIgMy44NkM4LjcgMy44NiA5LjM4IDMuOTUgMTAuMDIgNC4xM0MxMS41NSAzLjA5IDEyLjIyIDMuMzEgMTIuMjIgMy4zMUMxMi42NiA0LjQxIDEyLjM4IDUuMjMgMTIuMyA1LjQzQzEyLjgxIDUuOTkgMTMuMTIgNi43IDEzLjEyIDcuNThDMTMuMTIgMTAuNjUgMTEuMjUgMTEuMzMgOS40NyAxMS41M0M5Ljc2IDExLjc4IDEwLjAxIDEyLjI2IDEwLjAxIDEzLjAxQzEwLjAxIDE0LjA4IDEwIDE0Ljk0IDEwIDE1LjIxQzEwIDE1LjQyIDEwLjE1IDE1LjY3IDEwLjU1IDE1LjU5QzEzLjcxIDE0LjUzIDE2IDExLjUzIDE2IDhDMTYgMy41OCAxMi40MiAwIDggMFoiIHRyYW5zZm9ybT0ic2NhbGUoNjQpIiBmaWxsPSIjZmZmZiIvPgo8L3N2Zz4K" alt="">
         GitHub · PRs &amp; CI
@@ -199,7 +199,7 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
     </div>
 
     <!-- Future PROD (Prepared, NOT Deployed) -->
-    <div class="group gp" style="left:904px; top:32px; width:228px; height:632px;">
+    <div class="group gp" style="left:904px; top:32px; width:228px; height:642px;">
       <div class="g-label">
         PROD Futuro
         <span class="badge prod">No desplegado</span>
@@ -217,7 +217,7 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
     </div>
 
     <!-- EDGES ============================================================= -->
-    <svg class="edges" viewBox="0 0 1160 700" aria-hidden="true">
+    <svg class="edges" viewBox="0 0 1160 716" aria-hidden="true">
       <defs>
         <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
           <path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/>
@@ -234,9 +234,9 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
       <path class="e" d="M600 158 H738" marker-end="url(#ar)"/>
       <text class="el a" x="669" y="150" text-anchor="middle">SQLAlchemy</text>
 
-      <!-- Bot/Agent primary flow: Telegram -> Hermes -> MCP -> FastAPI -->
-      <path class="e" d="M140 348 H304" marker-end="url(#ar)"/>
-      <text class="el a" x="222" y="340" text-anchor="middle">egress HTTPS</text>
+      <!-- Bot/Agent primary flow: Hermes <-> Telegram (long polling egress HTTPS) -> MCP -> FastAPI -->
+      <path class="e" d="M304 348 H140" marker-start="url(#ar)" marker-end="url(#ar)"/>
+      <text class="el a" x="222" y="340" text-anchor="middle">long polling HTTPS</text>
 
       <path class="e" d="M376 348 H528" marker-end="url(#ar)"/>
       <text class="el a" x="452" y="340" text-anchor="middle">MCP :8010</text>
@@ -248,15 +248,15 @@ svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-even
       <path class="n" d="M304 366 H196 V538 H140" marker-end="url(#ar)"/>
       <text class="el" x="196" y="458" text-anchor="middle">OAuth</text>
 
-      <!-- CI / Deploy dashed flows -->
+      <!-- CI / Manual Deploy / Future PR flows -->
       <path class="n dash" d="M376 554 H528" marker-end="url(#ar)"/>
-      <text class="el" x="452" y="546" text-anchor="middle">PR checks</text>
+      <text class="el" x="452" y="546" text-anchor="middle">CI pruebas (sin CD)</text>
 
-      <path class="n dash" d="M564 518 V460" marker-end="url(#ar)"/>
-      <text class="el" x="574" y="492" text-anchor="start">deploy develop</text>
+      <path class="n dash" d="M366 518 V460" marker-end="url(#ar)"/>
+      <text class="el" x="376" y="492" text-anchor="start">deploy manual SSH</text>
 
-      <path class="n dash" d="M600 554 H898" marker-end="url(#ar)"/>
-      <text class="el" x="774" y="546" text-anchor="middle">PR futuro a main</text>
+      <path class="n dash" d="M340 628 V652 H898" marker-end="url(#ar)"/>
+      <text class="el" x="774" y="644" text-anchor="middle">PR futuro a main (revisor)</text>
     </svg>
 
     <!-- NODES ============================================================= -->

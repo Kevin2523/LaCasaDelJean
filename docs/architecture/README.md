@@ -41,11 +41,11 @@ python3 ~/.agents/skills/stack-diagram/scripts/render_png.py \
 | --- | --- | --- |
 | **Stack DEV activo** | `docker-compose.yml` + `docs/fase4-dev-prod-stacks.md` (`lacasadeljean-dev` en Ubuntu `192.168.50.142`). Web Angular/Nginx en `:4201` solo LAN; FastAPI en `127.0.0.1:8001` (loopback). | Sin exposición pública a internet en DEV. |
 | **Redes y aislamiento** | `app_edge` (bridge: `web`, `api`, `mcp`, `hermes`) y `db_internal` (`internal: true`: solo `api` y `postgres`). | Hermes **no** tiene acceso directo a PostgreSQL; MCP (`:8010`) **no** expone puertos al host. |
-| **Flujos principales** | Web: `Cliente LAN → Angular/Nginx → FastAPI → PostgreSQL`. Bot: `Telegram → Hermes v0.23.4 → MCP → FastAPI → PostgreSQL`. | Hermes usa OpenAI Codex OAuth para LLM; **Voz / STT** quedó fuera de alcance por decisión del usuario. |
+| **Flujos principales** | Web: `Cliente LAN → Angular/Nginx → FastAPI → PostgreSQL`. Bot: `Hermes v0.23.4 ↔ Telegram (long polling HTTPS) → MCP → FastAPI → PostgreSQL`. | Hermes inicia salida HTTPS (long polling) hacia Telegram y usa OpenAI Codex OAuth para LLM; **Voz / STT** quedó fuera de alcance por decisión del usuario. |
 | **Bot de Telegram** | Un único bot configurado actualmente para DEV y previsto para futuro PROD. | **No** existen dos bots activos simultáneos. |
-| **PROD futuro (`main`)** | `infra/env/prod.env.example` y pruebas de aislamiento (`infra/tests/test_compose_isolation.py`) preparados (`:4202` / `:8002`, DB y volúmenes separados). | **No desplegado**: `origin/main` sigue en V1 legado hasta promoción explícita por PR. |
+| **PROD futuro (`main`)** | `infra/env/prod.env.example` y pruebas de aislamiento (`infra/tests/test_compose_isolation.py`) preparados (`:4202` / `:8002`, DB y volúmenes separados). | **No desplegado**: `origin/main` sigue en V1 legado hasta promoción explícita por PR en GitHub. |
 | **Cloudflare Tunnel** | Perfil opcional `tunnel` en `docker-compose.yml` para futura exposición PROD. | El `cloudflared` existente en el host pertenece a otros servicios y **no** enruta DEV. |
-| **CI / Validación** | `.github/workflows/ci.yml` valida `docker compose config`, ausencia de secretos y `pytest`. | No se incluyen secretos, IDs personales ni rutas de credenciales en el diagrama. |
+| **CI / Despliegue** | `.github/workflows/ci.yml` ejecuta solo validación/pruebas (`docker compose config`, ausencia de secretos y `pytest`), **sin CD automático**. El despliegue DEV es manual vía `git pull` + Docker Compose por SSH. | No se incluyen secretos, IDs personales ni rutas de credenciales en el diagrama. |
 
 ## Licencias y atribución
 
