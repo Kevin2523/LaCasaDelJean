@@ -219,7 +219,7 @@ async def test_mcp_contracts_rbac_approval_exif_and_durable_replay_after_restart
             assert (await _mcp_call(client, "tools/list", bearer=None)).status_code == 401
             assert (await _mcp_call(client, "tools/list", bearer="wrong")).status_code == 401
 
-            # 2. All 9 tools exposed
+            # 2. All 10 tools exposed
             tools_resp = await _mcp_call(client, "tools/list")
             assert tools_resp.status_code == 200
             tool_names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
@@ -228,6 +228,7 @@ async def test_mcp_contracts_rbac_approval_exif_and_durable_replay_after_restart
                 "get_product_detail",
                 "get_variant_stock",
                 "create_product_draft",
+                "create_complete_product",
                 "create_variant",
                 "attach_product_photo",
                 "set_product_price",
@@ -685,6 +686,221 @@ async def test_lost_response_after_commit_keeps_pending_and_blocks_duplicate_ret
                     select(Price).where(Price.product_id == uuid.UUID(product_id))
                 ).all()
                 assert len(prices) == 1
+
+
+def test_mcp_create_complete_product_with_photo_and_atomicity(env_stack) -> None:
+    """Verify create_complete_product with photo, pre-validation, and archive compensation on photo failure."""
+    asyncio.run(_run_complete_product_photo_and_atomicity(env_stack))
+
+
+async def _run_complete_product_photo_and_atomicity(env_stack) -> None:
+    build_mcp_app = env_stack["build_mcp_app"]
+    session_factory = env_stack["session_factory"]
+    media_root = env_stack["media_root"]
+    category_id = env_stack["category_id"]
+
+    img = Image.new("RGB", (60, 80), color=(25, 60, 120))
+    exif = img.getexif()
+    exif[0x010F] = "SecretCameraMake"
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", exif=exif)
+    valid_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    mcp_app = build_mcp_app()
+    async with mcp_app.router.lifespan_context(mcp_app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=mcp_app),
+            base_url="http://mcp.internal",
+        ) as client:
+            # 1. Happy path: create_complete_product + photo + published
+            ok_variants = [
+                {
+                    "sku": "LDJ-COMPLETE-001-M-AZUL",
+                    "size": "M",
+                    "color": "Azul",
+                    "color_hex": None,
+                    "barcode": None,
+                    "initial_stock": 7,
+                }
+            ]
+            ok_scoped = {
+                "category_id": category_id,
+                "sku": "LDJ-COMPLETE-001",
+                "name": "Jean Completo Foto",
+                "slug": "jean-completo-foto",
+                "description": "Prueba completa con foto",
+                "amount_pab": "44.50",
+                "compare_at_pab": None,
+                "variants": ok_variants,
+                "publication_status": "published",
+                "image_b64_sha256": hashlib.sha256(valid_b64.encode("utf-8")).hexdigest(),
+            }
+            ok_res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "create_complete_product",
+                        "arguments": {
+                            "category_id": category_id,
+                            "sku": "LDJ-COMPLETE-001",
+                            "name": "Jean Completo Foto",
+                            "slug": "jean-completo-foto",
+                            "description": "Prueba completa con foto",
+                            "amount_pab": "44.50",
+                            "variants": ok_variants,
+                            "publication_status": "published",
+                            "image_base64": valid_b64,
+                            "filename": "completo.jpg",
+                            "content_type": "image/jpeg",
+                            "idempotency_key": "idem-complete-ok-1",
+                            "approval_proof": sign_approval_proof(
+                                telegram_user_id=100001,
+                                action="create_complete_product",
+                                payload=ok_scoped,
+                                secret=APPROVAL_SECRET,
+                            ),
+                        },
+                    },
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert ok_res["ok"] is True
+            data = ok_res["data"]
+            assert data["publication_status"] == "published"
+            assert len(data["variants"]) == 1
+            assert len(data["images"]) == 1
+            assert data["images"][0]["is_primary"] is True
+            saved_file = media_root / data["images"][0]["storage_path"]
+            assert saved_file.exists()
+            with Image.open(saved_file) as saved_img:
+                assert len(saved_img.getexif()) == 0
+
+            with session_factory() as db:
+                prod = db.scalar(select(Product).where(Product.sku == "LDJ-COMPLETE-001"))
+                assert prod is not None and prod.publication_status == "published"
+                price = db.scalar(select(Price).where(Price.product_id == prod.id))
+                assert price is not None and str(price.amount_pab) == "44.50"
+                bal = db.scalar(select(StockBalance).where(StockBalance.variant_id == uuid.UUID(data["variants"][0]["id"])))
+                assert bal is not None and bal.quantity == 7
+
+            # 2. Pre-validation failure: bad base64 creates ZERO rows in PostgreSQL
+            bad_b64 = "not-valid-base64!!!"
+            bad_variants = [
+                {
+                    "sku": "LDJ-BADB64-001-S-NEGRO",
+                    "size": "S",
+                    "color": "Negro",
+                    "color_hex": None,
+                    "barcode": None,
+                    "initial_stock": 3,
+                }
+            ]
+            bad_scoped = {
+                "category_id": category_id,
+                "sku": "LDJ-BADB64-001",
+                "name": "Jean Bad Base64",
+                "slug": "jean-bad-base64",
+                "description": None,
+                "amount_pab": "30.00",
+                "compare_at_pab": None,
+                "variants": bad_variants,
+                "publication_status": "published",
+                "image_b64_sha256": hashlib.sha256(bad_b64.encode("utf-8")).hexdigest(),
+            }
+            bad_res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "create_complete_product",
+                        "arguments": {
+                            "category_id": category_id,
+                            "sku": "LDJ-BADB64-001",
+                            "name": "Jean Bad Base64",
+                            "slug": "jean-bad-base64",
+                            "amount_pab": "30.00",
+                            "variants": bad_variants,
+                            "publication_status": "published",
+                            "image_base64": bad_b64,
+                            "filename": "bad.jpg",
+                            "content_type": "image/jpeg",
+                            "idempotency_key": "idem-complete-badb64-1",
+                            "approval_proof": sign_approval_proof(
+                                telegram_user_id=100001,
+                                action="create_complete_product",
+                                payload=bad_scoped,
+                                secret=APPROVAL_SECRET,
+                            ),
+                        },
+                    },
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert bad_res["ok"] is False
+            assert bad_res["error"]["code"] == "INVALID_IMAGE"
+            with session_factory() as db:
+                assert db.scalar(select(Product).where(Product.sku == "LDJ-BADB64-001")) is None
+
+            # 3. Upstream photo upload failure (valid base64 of corrupt bytes):
+            # FastAPI rejects upload -> MCP safely compensates by archiving product.
+            corrupt_b64 = base64.b64encode(b"corrupt-not-an-image-bytes").decode("ascii")
+            comp_variants = [
+                {
+                    "sku": "LDJ-CORRUPT-001-L-GRIS",
+                    "size": "L",
+                    "color": "Gris",
+                    "color_hex": None,
+                    "barcode": None,
+                    "initial_stock": 5,
+                }
+            ]
+            comp_scoped = {
+                "category_id": category_id,
+                "sku": "LDJ-CORRUPT-001",
+                "name": "Jean Corrupt Img",
+                "slug": "jean-corrupt-img",
+                "description": None,
+                "amount_pab": "35.00",
+                "compare_at_pab": None,
+                "variants": comp_variants,
+                "publication_status": "published",
+                "image_b64_sha256": hashlib.sha256(corrupt_b64.encode("utf-8")).hexdigest(),
+            }
+            comp_res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "create_complete_product",
+                        "arguments": {
+                            "category_id": category_id,
+                            "sku": "LDJ-CORRUPT-001",
+                            "name": "Jean Corrupt Img",
+                            "slug": "jean-corrupt-img",
+                            "amount_pab": "35.00",
+                            "variants": comp_variants,
+                            "publication_status": "published",
+                            "image_base64": corrupt_b64,
+                            "filename": "corrupt.jpg",
+                            "content_type": "image/jpeg",
+                            "idempotency_key": "idem-complete-corrupt-1",
+                            "approval_proof": sign_approval_proof(
+                                telegram_user_id=100001,
+                                action="create_complete_product",
+                                payload=comp_scoped,
+                                secret=APPROVAL_SECRET,
+                            ),
+                        },
+                    },
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert comp_res["ok"] is False
+            with session_factory() as db:
+                comp_prod = db.scalar(select(Product).where(Product.sku == "LDJ-CORRUPT-001"))
+                assert comp_prod is not None
+                assert comp_prod.publication_status == "archived"
 
 
 def test_mcp_service_has_zero_database_imports() -> None:
