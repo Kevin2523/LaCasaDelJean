@@ -8,8 +8,8 @@ tunnel: REPLACE_WITH_TUNNEL_UUID
 credentials-file: /etc/cloudflared/REPLACE_WITH_TUNNEL_UUID.json
 
 ingress:
-  # Dominio HTTPS público candidato (terminación TLS en Cloudflare Tunnel; web Nginx
+  # Dominio HTTPS público confirmado (terminación TLS en Cloudflare Tunnel; web Nginx
   # ya proxya /api/, /media/ y /health hacia api:8000 sin exponer login/admin en HTTP plano).
-  - hostname: tienda.mena.date
+  - hostname: lacasadeljean.mena.date
     service: http://web:8080
   - service: http_status:404

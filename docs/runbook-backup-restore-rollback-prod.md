@@ -63,12 +63,11 @@ sudo docker compose -p lacasadeljean-restore-verify down -v
 
 Si un despliegue en PROD presenta fallas tras la promoción:
 
-### 4.1 Rollback rápido de código (sin pérdida de datos)
+### 4.1 Rollback rápido por digest inmutable (sin pérdida de datos ni build en servidor)
 ```bash
 cd /opt/lacasadeljean/prod
-git fetch origin
-git checkout <COMMIT_O_TAG_ANTERIOR_VALIDADO>
-sudo docker compose -p lacasadeljean-prod --env-file infra/env/prod.env up -d --build
+sudo env $(grep -E '^(API_IMAGE|WEB_IMAGE|MCP_IMAGE)=' /var/lib/lacasadeljean/prod/previous_release.env | xargs) \
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --no-build --remove-orphans
 ```
 
 ### 4.2 Rollback completo (código + PostgreSQL + media)
@@ -98,9 +97,9 @@ sudo docker run --rm \
   alpine:3.20 \
   sh -c 'rm -rf /media/* && tar -xzf /backup/media.tar.gz -C /media'
 
-# 5. Volver al commit anterior y levantar stack
-git checkout <COMMIT_O_TAG_ANTERIOR_VALIDADO>
-sudo docker compose -p lacasadeljean-prod --env-file infra/env/prod.env up -d --build
+# 5. Volver a los digests inmutables anteriores y levantar stack (sin build en servidor)
+sudo env $(grep -E '^(API_IMAGE|WEB_IMAGE|MCP_IMAGE)=' /var/lib/lacasadeljean/prod/previous_release.env | xargs) \
+  docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --no-build --remove-orphans
 ```
 
 ---
@@ -113,6 +112,6 @@ Ejecuta comprobaciones de **solo lectura** (`GET`/`HEAD`) sobre `127.0.0.1:8002`
 # Solo loopback local:
 ./infra/scripts/smoke_prod.sh infra/env/prod.env
 
-# Loopback local + HTTPS público (Cloudflare Tunnel):
-./infra/scripts/smoke_prod.sh infra/env/prod.env https://tienda.mena.date
+# Loopback local + HTTPS público (Cloudflare Tunnel; usar solo cuando la ruta pública esté lista):
+./infra/scripts/smoke_prod.sh infra/env/prod.env https://lacasadeljean.mena.date
 ```

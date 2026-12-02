@@ -1,11 +1,11 @@
-# Override de producción para ejecutar imágenes versionadas/inmutables desde GHCR
+# Override de producción para ejecutar imágenes inmutables por digest (@sha256:...) desde GHCR
 # sin construir en el servidor.
 # Uso:
-#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d
+#   docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --no-build
 
 services:
   api:
-    image: ${API_IMAGE:-ghcr.io/kevin2523/lacasadeljean-api:prod}
+    image: ${API_IMAGE:?Define API_IMAGE con digest inmutable @sha256:... desde release.env}
     pull_policy: if_not_present
     healthcheck:
       test: ["CMD-SHELL", "python -c \"import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3)\""]
@@ -15,14 +15,14 @@ services:
       start_period: 20s
 
   web:
-    image: ${WEB_IMAGE:-ghcr.io/kevin2523/lacasadeljean-web:prod}
+    image: ${WEB_IMAGE:?Define WEB_IMAGE con digest inmutable @sha256:... desde release.env}
     pull_policy: if_not_present
     depends_on:
       api:
         condition: service_healthy
 
   mcp:
-    image: ${MCP_IMAGE:-ghcr.io/kevin2523/lacasadeljean-mcp:prod}
+    image: ${MCP_IMAGE:?Define MCP_IMAGE con digest inmutable @sha256:... desde release.env}
     pull_policy: if_not_present
     depends_on:
       api:

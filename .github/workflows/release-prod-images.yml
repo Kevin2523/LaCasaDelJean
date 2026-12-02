@@ -74,7 +74,6 @@ jobs:
           push: ${{ github.event_name == 'push' || inputs.publish == true }}
           tags: |
             ${{ steps.meta.outputs.image_name }}:sha-${{ steps.meta.outputs.short_sha }}
-            ${{ steps.meta.outputs.image_name }}:prod
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -145,6 +144,25 @@ jobs:
           EOF
 
           sha256sum release-manifest.json release.env > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          python3 - <<'PY'
+          import json
+          import re
+          from pathlib import Path
+
+          manifest = json.loads(Path("release-manifest.json").read_text(encoding="utf-8"))
+          assert manifest["schema_version"] == 1
+          env_lines = dict(
+              line.split("=", 1)
+              for line in Path("release.env").read_text(encoding="utf-8").splitlines()
+              if "=" in line
+          )
+          pattern = re.compile(r"^ghcr\.io/[a-z0-9._-]+/lacasadeljean-(api|web|mcp)@sha256:[a-f0-9]{64}$")
+          for svc in ("api", "web", "mcp"):
+              img = manifest["images"][svc]
+              assert pattern.match(img), f"Digest inválido para {svc}: {img}"
+              assert env_lines[f"{svc.upper()}_IMAGE"] == img
+          PY
           cat release-manifest.json
 
       - name: Subir release-manifest.json, release.env y SHA256SUMS

@@ -1,6 +1,6 @@
 # Runbook PROD: CI/CD con Imágenes Inmutables, HTTPS Público y Autodeploy sin SSH
 
-> **Regla de seguridad:** La operación rutinaria de PROD **NO usa SSH**. Los cambios pasan por PR a `main`, GitHub Actions valida pruebas y publica imágenes firmadas por digest en GHCR, y un temporizador `systemd` en el servidor ejecuta pull, health/smoke y rollback automático.
+> **Regla de seguridad:** La operación rutinaria de PROD **NO usa SSH**. Los cambios pasan por PR a `main`, GitHub Actions valida pruebas y publica imágenes inmutables por digest en GHCR, y un temporizador `systemd` en el servidor verifica manifest/checksums, respalda PostgreSQL + media, despliega sin construir en servidor y ejecuta health/smoke + rollback automático.
 
 ---
 
@@ -8,26 +8,51 @@
 
 - **Acceso público:** HTTPS obligatorio mediante **Cloudflare Tunnel** (`cloudflared` en `docker-compose.yml` con perfil `tunnel`, o túnel dedicado del host).
 - **Por qué no HTTP plano:** Las rutas `/admin`, `/api/v1/auth/login` y los tokens JWT de administrador nunca deben viajar en texto claro sobre HTTP plano en internet.
-- **Dominio candidato:** `https://tienda.mena.date` (definido en `infra/env/prod.env.example` y `infra/cloudflared/config.example.yml`). Confirmar hostname y ruta final de Cloudflare antes del cutover.
-- **Enrutamiento recomendado:** `https://tienda.mena.date` → `http://web:8080` (Nginx en `web` ya proxya `/api/`, `/media/` y `/health` hacia `api:8000` dentro de la red interna `app_edge`).
+- **Dominio HTTPS público confirmado:** `https://lacasadeljean.mena.date` (definido en `infra/env/prod.env.example`, `CORS_ORIGINS` e `infra/cloudflared/config.example.yml`). No modificar DNS ni túnel real hasta la ventana de cutover aprobada.
+- **Enrutamiento recomendado:** `https://lacasadeljean.mena.date` → `http://web:8080` (Nginx en `web` ya proxya `/api/`, `/media/` y `/health` hacia `api:8000` dentro de la red interna `app_edge`).
+- **Gate de smoke HTTPS:** Mantener `ENABLE_PUBLIC_HTTPS_SMOKE=false` mientras la ruta pública DNS/Cloudflare no esté activa; habilitar `ENABLE_PUBLIC_HTTPS_SMOKE=true` solo cuando `https://lacasadeljean.mena.date` esté enrutado y verificado.
 
 ---
 
-## 2. Pipeline CI/CD y Manifest Inmutable
+## 2. Pipeline CI/CD, Manifest Inmutable y Política de Imágenes
 
 Definida en `.github/workflows/release-prod-images.yml`:
 
 1. Al hacer `push` a `main`, ejecuta primero toda la suite de `.github/workflows/ci.yml` (`validate-config-and-docs`, `api-tests`, `mcp-tests`, `web-build-and-tests`, `hermes-telegram-tests`).
-2. Construye y publica en GHCR (`ghcr.io/<owner>/lacasadeljean-{api,web,mcp}`) con:
-   - Tag inmutable por commit: `sha-<12chars>`
-   - Tag de canal para polling del servidor: `prod`
-3. Resuelve los **digests inmutables** (`image@sha256:...`), genera `release-manifest.json` y `release.env`, y los publica como artifact y GitHub Release (`prod-<short_sha>`).
+2. Construye y publica en GHCR (`ghcr.io/<owner>/lacasadeljean-{api,web,mcp}`) con tag inmutable por commit (`sha-<12chars>`). **No se consume ningún tag mutable `:prod` en despliegue.**
+3. Resuelve los **digests inmutables** (`image@sha256:...`), genera `release-manifest.json`, `release.env` y `SHA256SUMS`, valida su integridad en CI y los publica como artifact y GitHub Release (`prod-<short_sha>`).
+4. En el servidor, `deploy_prod_from_registry.sh`:
+   - Descarga `release-manifest.json`, `release.env` y `SHA256SUMS` (o lee desde `RELEASE_DIR`), verifica `sha256sum -c SHA256SUMS` y valida que todos los digests coincidan y tengan formato `@sha256:<64hex>`.
+   - Descarga cada imagen por su **digest inmutable** y verifica `RepoDigests` localmente.
+   - Valida que `infra/env/prod.env` tenga permisos `600` y cero placeholders (`CHANGE_ME_*` / `REPLACE_WITH_*`).
+   - Ejecuta `backup_stack.sh` (PostgreSQL + media) **antes de cada activación** y aborta inmediatamente si el respaldo falla.
+   - Despliega con `docker compose ... up -d --no-build --remove-orphans` (prohibido reconstruir en el servidor) y activa solo perfiles explícitamente aprobados en `APPROVED_PROFILES` (`mcp`, `hermes`, `tunnel`; vacío por defecto = stack core `postgres` + `api` + `web`).
 
 ---
 
-## 3. Bootstrap Inicial Puntual en el Servidor (Única vez con acceso al host)
+## 3. Gestión y Rotación de Credenciales GHCR (Permisos Mínimos)
 
-> **Prerrequisito:** No activar `ENABLE_AUTO_DEPLOY=true` hasta tener `prod.env`, `backup_stack.sh` y `restore_isolated.sh` verificados.
+- **Principio de mínimo privilegio:** Crear un token dedicado (Fine-grained PAT o Classic PAT de cuenta máquina) con **únicamente** permiso de lectura de paquetes (`read:packages`). **Nunca** otorgar `write:packages`, `repo` ni permisos administrativos.
+- **Almacenamiento seguro:** El token se registra exclusivamente en el keychain/config de Docker del usuario `root` (`/root/.docker/config.json`, permisos `600`/`700`) mediante `--password-stdin`. **Prohibido** guardar el token GHCR en `infra/env/prod.env`, `/etc/lacasadeljean/prod-autodeploy.env` o Git.
+- **Rotación periódica (recomendado cada <= 90 días):**
+  1. Generar un nuevo PAT con alcance exclusivo `read:packages` y expiración <= 90 días.
+  2. Autenticar en el host sin dejar secreto en el historial del shell:
+     ```bash
+     read -r -s GHCR_READ_PAT
+     printf '%s\n' "${GHCR_READ_PAT}" | sudo docker login ghcr.io -u <GITHUB_USER> --password-stdin
+     unset GHCR_READ_PAT
+     ```
+  3. Verificar lectura descargando una imagen por digest inmutable desde `release.env`:
+     ```bash
+     sudo docker pull ghcr.io/kevin2523/lacasadeljean-api@sha256:<DIGEST_VERIFICADO>
+     ```
+  4. Revocar el PAT anterior en GitHub Settings → Developer settings → Personal access tokens.
+
+---
+
+## 4. Bootstrap Inicial Puntual en el Servidor (Única vez con acceso al host)
+
+> **Prerrequisito:** No activar `ENABLE_AUTO_DEPLOY=true` ni habilitar el timer `systemd` hasta tener `prod.env` (modo `600`, sin placeholders), `backup_stack.sh` y `restore_isolated.sh` verificados.
 
 1. Clonar `main` (tras la promoción aprobada) en `/opt/lacasadeljean/prod`:
    ```bash
@@ -35,20 +60,30 @@ Definida en `.github/workflows/release-prod-images.yml`:
    sudo git clone -b main https://github.com/Kevin2523/LaCasaDelJean.git /opt/lacasadeljean/prod
    cd /opt/lacasadeljean/prod
    ```
-2. Configurar `infra/env/prod.env` (permisos `600`, sin `CHANGE_ME_*`).
-3. Autenticar Docker en GHCR con un token de **solo lectura** (`read:packages`) para que `deploy_prod_from_registry.sh` pueda hacer `pull`:
+2. Configurar `infra/env/prod.env` con valores reales y permisos `600` (sin `CHANGE_ME_*` ni `REPLACE_WITH_*`):
    ```bash
-   echo "<GHCR_READ_PACKAGES_PAT>" | sudo docker login ghcr.io -u <GITHUB_USER> --password-stdin
+   sudo cp infra/env/prod.env.example infra/env/prod.env
+   sudo chmod 600 infra/env/prod.env
    ```
-4. Levantar stack inicial, ejecutar el primer backup y validar restore aislado:
+3. Autenticar Docker en GHCR con el token `read:packages` (ver sección 3).
+4. Desplegar imágenes inmutables verificadas (`--no-build`), generar el primer backup y validar restore aislado:
    ```bash
-   sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d
+   # Obtener release-manifest.json, release.env y SHA256SUMS del release aprobado y validar:
+   sha256sum -c SHA256SUMS
+   set -a && . ./release.env && set +a
+   sudo -E docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --no-build
    sudo ./infra/scripts/backup_stack.sh infra/env/prod.env /var/backups/lacasadeljean
    ```
-5. Instalar unidades `systemd` y habilitar el flag de autodeploy en `/etc/lacasadeljean/prod-autodeploy.env` (`chmod 600`):
+5. Instalar unidades `systemd` (habilitar `ENABLE_AUTO_DEPLOY=true` y `APPROVED_PROFILES` solo cuando esté aprobado):
    ```bash
    sudo mkdir -p /etc/lacasadeljean /var/lib/lacasadeljean/prod
-   printf 'ENABLE_AUTO_DEPLOY=true\nREQUIRE_BACKUP_CHECK=true\n' | sudo tee /etc/lacasadeljean/prod-autodeploy.env >/dev/null
+   cat <<'EOF' | sudo tee /etc/lacasadeljean/prod-autodeploy.env >/dev/null
+   ENABLE_AUTO_DEPLOY=true
+   REQUIRE_BACKUP_CHECK=true
+   PRE_DEPLOY_BACKUP=true
+   ENABLE_PUBLIC_HTTPS_SMOKE=false
+   APPROVED_PROFILES=
+   EOF
    sudo chmod 600 /etc/lacasadeljean/prod-autodeploy.env
 
    sudo cp infra/systemd/lacasadeljean-prod-deploy.service /etc/systemd/system/
@@ -59,7 +94,7 @@ Definida en `.github/workflows/release-prod-images.yml`:
 
 ---
 
-## 4. Observabilidad y Prueba de Rollback
+## 5. Restore Aislado, Observabilidad y Rollback
 
 - **Estado del timer y logs en vivo (`journald`):**
   ```bash
@@ -69,9 +104,17 @@ Definida en `.github/workflows/release-prod-images.yml`:
 - **Digests desplegados actualmente y versión previa:**
   - `/var/lib/lacasadeljean/prod/current_release.env`
   - `/var/lib/lacasadeljean/prod/previous_release.env`
-- **Rollback automático:** si `docker compose up -d`, el healthcheck de `api` o `smoke_prod.sh` fallan tras un pull, `deploy_prod_from_registry.sh` revierte automáticamente a `previous_release.env`, valida `smoke_prod.sh` y devuelve código de salida distinto de 0 para alertar en `journald`.
-- **Rollback manual de emergencia por digest:**
+- **Drill de restore aislado (sin tocar PROD ni DEV):**
   ```bash
-  # Editar o exportar API_IMAGE / WEB_IMAGE / MCP_IMAGE desde previous_release.env o release.env
-  sudo docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --remove-orphans
+  BACKUP_DIR="/var/backups/lacasadeljean/lacasadeljean-prod/<TIMESTAMP_UTC>"
+  sudo ./infra/scripts/restore_isolated.sh "${BACKUP_DIR}" lacasadeljean-restore-verify
+  sudo docker compose -p lacasadeljean-restore-verify down -v
   ```
+- **Rollback automático:** si `docker compose up -d --no-build`, el healthcheck de `api` o `smoke_prod.sh` fallan tras un despliegue, `deploy_prod_from_registry.sh` revierte automáticamente a los digests inmutables de `previous_release.env`, valida `smoke_prod.sh` y devuelve código de salida distinto de 0 para alertar en `journald`.
+- **Rollback manual de emergencia por digest (sin reconstruir en servidor):**
+  ```bash
+  # Exportar API_IMAGE, WEB_IMAGE y MCP_IMAGE desde /var/lib/lacasadeljean/prod/previous_release.env
+  sudo env $(grep -E '^(API_IMAGE|WEB_IMAGE|MCP_IMAGE)=' /var/lib/lacasadeljean/prod/previous_release.env | xargs) \
+    docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --no-build --remove-orphans
+  ```
+  Si también se requiere restaurar base de datos y media al snapshot pre-despliegue, seguir la sección 4.2 de [runbook-backup-restore-rollback-prod.md](file:///C:/Users/kjmg2/orca/workspaces/LaCasaDelJean/develop/docs/runbook-backup-restore-rollback-prod.md).
