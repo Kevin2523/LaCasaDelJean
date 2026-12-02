@@ -1,0 +1,359 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>La Casa del Jean V2 — Arquitectura de Infraestructura (DEV Activo vs PROD Futuro)</title>
+<style>
+:root {
+  color-scheme: light;
+  --color-paper:   oklch(98.5% 0.004 250);
+  --color-paper-2: oklch(96.5% 0.005 252);
+  --color-rule:    oklch(93% 0.007 255);
+  --color-rule-2:  oklch(83% 0.011 255);
+  --color-muted:   oklch(54% 0.013 255);
+  --color-neutral: oklch(45% 0.015 255);
+  --color-ink-2:   oklch(34% 0.018 257);
+  --color-ink:     oklch(24% 0.020 258);
+  --color-accent:  oklch(56% 0.20 256);
+  --color-graphite:oklch(24% 0.018 260);
+  /* DEV active host (emerald/teal-warm) */
+  --color-g1:      oklch(58% 0.14 155);
+  --color-g1-soft: oklch(68% 0.11 155);
+  --color-g1-ink:  oklch(42% 0.13 155);
+  --color-g1-tint: oklch(96.5% 0.016 155 / .48);
+  /* CI / GitHub (accent-family) */
+  --color-accent-soft: oklch(56% 0.20 256 / .45);
+  --color-accent-tint: oklch(97% 0.012 256 / .5);
+  /* Future PROD (prepared, not deployed — muted amber/slate dashed) */
+  --color-gp:      oklch(66% 0.11 70);
+  --color-gp-ink:  oklch(48% 0.11 65);
+  --color-gp-tint: oklch(96.5% 0.014 75 / .45);
+  --font-display: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-body: ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --space-xs: 4px; --space-sm: 8px; --space-md: 16px; --space-lg: 24px; --space-xl: 40px; --space-2xl: 56px;
+  --radius-card: 10px; --radius-tile: 12px;
+  --color-veil: oklch(98.5% 0.004 250 / .82);
+}
+[data-theme="dark"] {
+  color-scheme: dark;
+  --color-paper:   oklch(18% 0.012 255);
+  --color-paper-2: oklch(22% 0.014 255);
+  --color-rule:    oklch(24% 0.013 255);
+  --color-rule-2:  oklch(38% 0.018 255);
+  --color-muted:   oklch(66% 0.014 255);
+  --color-neutral: oklch(74% 0.012 255);
+  --color-ink-2:   oklch(85% 0.010 255);
+  --color-ink:     oklch(94% 0.008 255);
+  --color-accent:  oklch(70% 0.16 256);
+  --color-graphite:oklch(31% 0.020 260);
+  --color-g1:      oklch(66% 0.14 155);
+  --color-g1-soft: oklch(54% 0.11 155);
+  --color-g1-ink:  oklch(76% 0.12 155);
+  --color-g1-tint: oklch(25% 0.030 155 / .36);
+  --color-accent-soft: oklch(70% 0.16 256 / .5);
+  --color-accent-tint: oklch(28% 0.045 256 / .35);
+  --color-gp:      oklch(68% 0.11 70);
+  --color-gp-ink:  oklch(78% 0.10 70);
+  --color-gp-tint: oklch(25% 0.026 70 / .34);
+  --color-veil: oklch(18% 0.012 255 / .82);
+}
+@font-face { font-family:"Geist"; font-style:normal; font-weight:100 900; font-display:swap;
+  src:url(data:font/woff2;base64,%%FONT_DISPLAY%%) format("woff2"); }
+@font-face { font-family:"JetBrains Mono"; font-style:normal; font-weight:100 800; font-display:swap;
+  src:url(data:font/woff2;base64,%%FONT_JBM%%) format("woff2"); }
+.kicker, .node .role, .el, .legend, .foot, .note-box { letter-spacing: 0.03em; }
+* { margin:0; padding:0; box-sizing:border-box; }
+html, body { overflow-x: clip; }
+body { background: var(--color-paper); color: var(--color-ink); font-family: var(--font-body); padding: var(--space-xl) var(--space-lg) var(--space-2xl); }
+.page { width: fit-content; max-width: 100%; margin: 0 auto; }
+
+.head { display:grid; grid-template-columns: 1fr auto; gap: var(--space-lg); align-items:end;
+  padding-bottom: var(--space-md); border-bottom: 1px solid var(--color-rule-2); margin-bottom: var(--space-lg); }
+.kicker { font-family: var(--font-mono); font-size: 11px; color: var(--color-accent); margin-bottom: var(--space-sm); }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: clamp(22px, 3.6vw, 28px);
+  letter-spacing: -0.005em; line-height: 1.2; }
+.lede { max-width: 360px; font-size: 12px; line-height: 1.65; color: var(--color-neutral); padding-bottom: 2px; }
+@media (max-width: 720px) { .head { grid-template-columns: 1fr; align-items:start; } .lede { max-width:none; } }
+
+.scroller { overflow-x: auto; border: 1px solid var(--color-rule-2); border-radius: var(--radius-card); }
+.canvas { position: relative; width: 1160px; height: 700px; background: var(--color-paper);
+  background-image:
+    linear-gradient(var(--color-rule) 1px, transparent 1px),
+    linear-gradient(90deg, var(--color-rule) 1px, transparent 1px);
+  background-size: 24px 24px; background-position: -1px -1px; }
+
+.group { position:absolute; border-radius: var(--radius-tile); }
+.g-label { position:absolute; top:12px; left:12px; display:flex; align-items:center; gap:6px;
+  font-family: var(--font-display); font-size: 12px; font-weight: 600;
+  color: var(--color-neutral); white-space: nowrap; }
+.g-label img { width: 14px; height: 14px; }
+.g-label img.dk, .tile img.dk { display:none; }
+[data-theme="dark"] .g-label img.lt, [data-theme="dark"] .tile img.lt { display:none; }
+[data-theme="dark"] .g-label img.dk, [data-theme="dark"] .tile img.dk { display:block; }
+.group.ga { border:1.5px solid var(--color-g1); background: var(--color-g1-tint); }
+.group.ga-nested { border:1.5px dashed var(--color-g1-soft); background: oklch(99% 0.004 250 / .35); }
+[data-theme="dark"] .group.ga-nested { background: oklch(18% 0.012 255 / .35); }
+.group.gb { border:1.5px solid var(--color-accent-soft); background: var(--color-accent-tint); }
+.group.gp { border:1.5px dashed var(--color-gp); background: var(--color-gp-tint); }
+.group.ga > .g-label, .group.ga-nested > .g-label { color: var(--color-g1-ink); }
+.group.gb > .g-label { color: var(--color-accent); }
+.group.gp > .g-label { color: var(--color-gp-ink); }
+
+.badge { font-family: var(--font-mono); font-size: 9px; font-weight: 600; padding: 2px 6px;
+  border-radius: 4px; text-transform: uppercase; letter-spacing: 0.05em; }
+.badge.dev { background: var(--color-g1); color: #fff; }
+.badge.prod { border: 1px dashed var(--color-gp); color: var(--color-gp-ink); background: var(--color-paper); }
+
+.note-box { position:absolute; border: 1px solid var(--color-rule-2); border-radius: 8px;
+  background: var(--color-veil); padding: 8px 10px; font-family: var(--font-mono);
+  font-size: 9.5px; line-height: 1.55; color: var(--color-ink-2); }
+.note-box strong { color: var(--color-ink); font-weight: 600; display:block; margin-bottom: 3px; }
+
+.node { position:absolute; width:132px; text-align:center; }
+.tile { width:60px; height:60px; margin:0 auto; border-radius: var(--radius-tile);
+  background:#fff; border:1px solid var(--color-rule-2); display:grid; place-items:center;
+  box-shadow: 0 1px 2px oklch(24% 0.02 258 / 0.05); transition: border-color .15s cubic-bezier(0.16,1,0.3,1); }
+.node:hover .tile { border-color: var(--color-accent); }
+.tile img { width:34px; height:34px; object-fit:contain; }
+.tile.dark { background: var(--color-graphite); border-color: var(--color-graphite); }
+.node .name { font-family: var(--font-display); font-weight:600; font-size:13px; margin-top: var(--space-sm); letter-spacing:0; }
+.node .role { font-family: var(--font-mono); font-size:9.5px; color: var(--color-muted); margin-top:2px; }
+.node .name span, .node .role span { background: var(--color-veil); backdrop-filter: blur(1.5px);
+  padding: 0 var(--space-xs); border-radius: 3px; -webkit-box-decoration-break: clone; box-decoration-break: clone; }
+
+svg.edges { position:absolute; inset:0; width:1160px; height:700px; pointer-events:none; }
+.e  { stroke: var(--color-accent); stroke-width:1.6; fill:none; }
+.n  { stroke: var(--color-neutral); stroke-width:1.4; fill:none; }
+.dash { stroke-dasharray:4 5; }
+.el { font-family: var(--font-mono); font-size:10px; fill: var(--color-neutral);
+  paint-order: stroke; stroke: var(--color-paper); stroke-width:4px; stroke-linejoin:round; }
+.el.a { fill: var(--color-accent); }
+
+.legend { display:flex; gap: var(--space-lg); align-items:center; margin-top: var(--space-md);
+  font-family: var(--font-mono); font-size:10px; color: var(--color-muted); flex-wrap:wrap; }
+.legend .sw { display:inline-block; width:28px; vertical-align:middle; margin-right:6px;
+  border-top:1.6px solid var(--color-accent); }
+.legend .sw.n { border-color: var(--color-neutral); border-top-width:1.4px; }
+.legend .sw.dash { border-top-style: dashed; }
+.legend .sw.dev { border-color: var(--color-g1); border-top-width: 2px; }
+.legend .sw.prod { border-color: var(--color-gp); border-top-style: dashed; border-top-width: 2px; }
+
+.foot { margin-top: var(--space-xl); padding-top: var(--space-md); border-top: 1px solid var(--color-rule-2);
+  display:flex; justify-content:space-between; gap: var(--space-md); flex-wrap:wrap;
+  font-family: var(--font-mono); font-size:10px; color: var(--color-muted); }
+.foot a { color: inherit; text-decoration-color: var(--color-rule-2); text-underline-offset: 2px; }
+.foot a:hover { color: var(--color-accent); }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <header class="head">
+    <div>
+      <div class="kicker">lacasadeljean-v2 / infra-real / develop</div>
+      <h1>La Casa del Jean V2 — Infraestructura Real</h1>
+    </div>
+    <p class="lede">Stack DEV activo en Ubuntu LAN (<code>192.168.50.142</code>) con Docker Compose aislado, Hermes v0.23.4 + MCP privado y PROD futuro preparado desde <code>main</code> sin desplegar.</p>
+  </header>
+
+  <div class="scroller">
+  <div class="canvas">
+
+    <!-- GROUPS ============================================================ -->
+    <!-- Active DEV Host -->
+    <div class="group ga" style="left:224px; top:32px; width:656px; height:422px;">
+      <div class="g-label">
+        <img src="%%ICON_ubuntu%%" alt="">
+        Ubuntu 192.168.50.142 · Docker Compose
+        <span class="badge dev">DEV Activo · lacasadeljean-dev</span>
+      </div>
+    </div>
+
+    <!-- Nested network: app_edge -->
+    <div class="group ga-nested" style="left:248px; top:76px; width:420px; height:356px;">
+      <div class="g-label"><img src="%%ICON_docker%%" alt="">red app_edge (bridge)</div>
+    </div>
+
+    <!-- Nested network: db_internal -->
+    <div class="group ga-nested" style="left:690px; top:76px; width:168px; height:210px;">
+      <div class="g-label">db_internal (internal)</div>
+    </div>
+
+    <!-- Persistence volumes note inside DEV host -->
+    <div class="note-box" style="left:690px; top:304px; width:168px;">
+      <strong>Volúmenes DEV</strong>
+      • postgres_data<br>
+      • media_data (API)<br>
+      • hermes_data<br>
+      <span style="color:var(--color-muted)">Sin acceso directo Hermes→DB ni MCP expuesto</span>
+    </div>
+
+    <!-- CI / GitHub -->
+    <div class="group gb" style="left:224px; top:474px; width:444px; height:190px;">
+      <div class="g-label">
+        <img class="lt" src="%%ICON_github%%" alt=""><img class="dk" src="%%ICON_github_dark%%" alt="">
+        GitHub · PRs &amp; CI
+      </div>
+    </div>
+
+    <!-- Future PROD (Prepared, NOT Deployed) -->
+    <div class="group gp" style="left:904px; top:32px; width:228px; height:632px;">
+      <div class="g-label">
+        PROD Futuro
+        <span class="badge prod">No desplegado</span>
+      </div>
+    </div>
+
+    <!-- Future PROD constraints note -->
+    <div class="note-box" style="left:922px; top:474px; width:192px;">
+      <strong>Alcance &amp; Límites</strong>
+      • Rama <code>main</code> aún en V1<br>
+      • Credenciales/vols aislados<br>
+      • 1 solo bot (no 2 activos)<br>
+      • Tunnel host = otros servicios<br>
+      • Voz / STT fuera de alcance
+    </div>
+
+    <!-- EDGES ============================================================= -->
+    <svg class="edges" viewBox="0 0 1160 700" aria-hidden="true">
+      <defs>
+        <marker id="ar" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+          <path d="M0 0 L10 5 L0 10 z" fill="context-stroke"/>
+        </marker>
+      </defs>
+
+      <!-- Web primary flow: LAN Browser -> Angular/Nginx -> FastAPI -> PostgreSQL -->
+      <path class="e" d="M140 158 H304" marker-end="url(#ar)"/>
+      <text class="el a" x="222" y="150" text-anchor="middle">HTTP :4201 LAN</text>
+
+      <path class="e" d="M376 158 H528" marker-end="url(#ar)"/>
+      <text class="el a" x="452" y="150" text-anchor="middle">proxy /api</text>
+
+      <path class="e" d="M600 158 H738" marker-end="url(#ar)"/>
+      <text class="el a" x="669" y="150" text-anchor="middle">SQLAlchemy</text>
+
+      <!-- Bot/Agent primary flow: Telegram -> Hermes -> MCP -> FastAPI -->
+      <path class="e" d="M140 348 H304" marker-end="url(#ar)"/>
+      <text class="el a" x="222" y="340" text-anchor="middle">egress HTTPS</text>
+
+      <path class="e" d="M376 348 H528" marker-end="url(#ar)"/>
+      <text class="el a" x="452" y="340" text-anchor="middle">MCP :8010</text>
+
+      <path class="e" d="M564 312 V234" marker-end="url(#ar)"/>
+      <text class="el a" x="574" y="276" text-anchor="start">HTTP :8000</text>
+
+      <!-- Hermes -> OpenAI Codex OAuth -->
+      <path class="n" d="M304 366 H196 V538 H140" marker-end="url(#ar)"/>
+      <text class="el" x="196" y="458" text-anchor="middle">OAuth</text>
+
+      <!-- CI / Deploy dashed flows -->
+      <path class="n dash" d="M376 554 H528" marker-end="url(#ar)"/>
+      <text class="el" x="452" y="546" text-anchor="middle">PR checks</text>
+
+      <path class="n dash" d="M564 518 V460" marker-end="url(#ar)"/>
+      <text class="el" x="574" y="492" text-anchor="start">deploy develop</text>
+
+      <path class="n dash" d="M600 554 H898" marker-end="url(#ar)"/>
+      <text class="el" x="774" y="546" text-anchor="middle">PR futuro a main</text>
+    </svg>
+
+    <!-- NODES ============================================================= -->
+    <!-- External left column (cx = 104, left = 38) -->
+    <div class="node" style="left:38px; top:128px;">
+      <div class="tile"><img src="%%ICON_browser%%" alt=""></div>
+      <div class="name"><span>Cliente LAN</span></div>
+      <div class="role"><span>solo red local</span></div>
+    </div>
+
+    <div class="node" style="left:38px; top:318px;">
+      <div class="tile"><img src="%%ICON_telegram%%" alt=""></div>
+      <div class="name"><span>Telegram Bot</span></div>
+      <div class="role"><span>bot único (DEV)</span></div>
+    </div>
+
+    <div class="node" style="left:38px; top:508px;">
+      <div class="tile"><img src="%%ICON_openai%%" alt=""></div>
+      <div class="name"><span>OpenAI Codex</span></div>
+      <div class="role"><span>OAuth · LLM</span></div>
+    </div>
+
+    <!-- DEV app_edge row 1 (top = 128) -->
+    <div class="node" style="left:274px; top:128px;">
+      <div class="tile"><img src="%%ICON_angular%%" alt=""></div>
+      <div class="name"><span>Angular / Nginx</span></div>
+      <div class="role"><span>web :4201 LAN</span></div>
+    </div>
+
+    <div class="node" style="left:498px; top:128px;">
+      <div class="tile"><img src="%%ICON_fastapi%%" alt=""></div>
+      <div class="name"><span>FastAPI</span></div>
+      <div class="role"><span>127.0.0.1:8001</span></div>
+    </div>
+
+    <!-- DEV app_edge row 2 (top = 318) -->
+    <div class="node" style="left:274px; top:318px;">
+      <div class="tile"><img src="%%ICON_server%%" alt=""></div>
+      <div class="name"><span>Hermes Agent</span></div>
+      <div class="role"><span>v0.23.4 · sin STT</span></div>
+    </div>
+
+    <div class="node" style="left:498px; top:318px;">
+      <div class="tile"><img src="%%ICON_python%%" alt=""></div>
+      <div class="name"><span>MCP Server</span></div>
+      <div class="role"><span>privado :8010</span></div>
+    </div>
+
+    <!-- DEV db_internal (cx = 774, left = 708, top = 128) -->
+    <div class="node" style="left:708px; top:128px;">
+      <div class="tile"><img src="%%ICON_postgresql%%" alt=""></div>
+      <div class="name"><span>PostgreSQL 16</span></div>
+      <div class="role"><span>lacasadeljean_dev</span></div>
+    </div>
+
+    <!-- GitHub CI (top = 524) -->
+    <div class="node" style="left:274px; top:524px;">
+      <div class="tile"><img src="%%ICON_github%%" alt=""></div>
+      <div class="name"><span>GitHub</span></div>
+      <div class="role"><span>develop / main</span></div>
+    </div>
+
+    <div class="node" style="left:498px; top:524px;">
+      <div class="tile"><img src="%%ICON_githubactions%%" alt=""></div>
+      <div class="name"><span>GitHub Actions</span></div>
+      <div class="role"><span>compose + pytest</span></div>
+    </div>
+
+    <!-- Future PROD column (cx = 1018, left = 952) -->
+    <div class="node" style="left:952px; top:128px;">
+      <div class="tile"><img src="%%ICON_docker%%" alt=""></div>
+      <div class="name"><span>Stack PROD</span></div>
+      <div class="role"><span>:4202 / :8002</span></div>
+    </div>
+
+    <div class="node" style="left:952px; top:318px;">
+      <div class="tile"><img src="%%ICON_cloudflare%%" alt=""></div>
+      <div class="name"><span>Cloudflare Tunnel</span></div>
+      <div class="role"><span>no enruta DEV</span></div>
+    </div>
+
+  </div>
+  </div>
+
+  <div class="legend">
+    <span><span class="sw"></span>flujo principal activo</span>
+    <span><span class="sw n"></span>conexión externa LLM</span>
+    <span><span class="sw n dash"></span>CI / promoción futura</span>
+    <span><span class="sw dev"></span>DEV activo</span>
+    <span><span class="sw prod"></span>PROD preparado (no desplegado)</span>
+  </div>
+
+  <footer class="foot">
+    <span>icons: svgl / gilbarbara / Lucide · brand logos remain trademarks of their owners</span>
+    <span><a href="https://github.com/caru-ini/stack-diagram">made with stack-diagram</a></span>
+  </footer>
+
+</div>
+</body>
+</html>
