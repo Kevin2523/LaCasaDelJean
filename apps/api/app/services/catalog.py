@@ -710,7 +710,7 @@ def create_complete_product(
                     idempotency_key=f"{payload.idempotency_key}:v{idx}",
                     reason="Carga inicial consolidada",
                 ),
-                actor_user_id=actor_user_id,
+                performed_by=actor_user_id,
                 request_id=request_id,
             )
 
