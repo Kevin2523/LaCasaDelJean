@@ -1,0 +1,19 @@
+[Unit]
+Description=La Casa del Jean V2 PROD Auto-Updater (immutable GHCR releases)
+After=network-online.target docker.service
+Wants=network-online.target
+Requires=docker.service
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/lacasadeljean-prod/updater.env
+WorkingDirectory=/opt/lacasadeljean/prod
+ExecStart=/usr/bin/env bash /opt/lacasadeljean/prod/infra/scripts/prod_auto_update.sh
+TimeoutStartSec=10min
+StandardOutput=journal
+StandardError=journal
+NoNewPrivileges=yes
+PrivateTmp=yes
+
+[Install]
+WantedBy=multi-user.target

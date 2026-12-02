@@ -1,0 +1,12 @@
+[Unit]
+Description=Timer para comprobar y aplicar releases aprobadas de La Casa del Jean V2 PROD
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+RandomizedDelaySec=30s
+Persistent=true
+Unit=lacasadeljean-prod-updater.service
+
+[Install]
+WantedBy=timers.target

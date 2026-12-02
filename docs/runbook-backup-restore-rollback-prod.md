@@ -116,3 +116,45 @@ Ejecuta comprobaciones de **solo lectura** (`GET`/`HEAD`) sobre `127.0.0.1:8002`
 # Loopback local + HTTPS público (Cloudflare Tunnel):
 ./infra/scripts/smoke_prod.sh infra/env/prod.env https://tienda.mena.date
 ```
+
+---
+
+## 6. Despliegue Continuo Seguro sin SSH (GHCR + `systemd` Timer)
+
+Los despliegues rutinarios a PROD **no** usan SSH desde GitHub Actions:
+
+1. **CI/Publicación (`.github/workflows/release-prod-images.yml`):**
+   - Al hacer push a `main`, ejecuta primero toda la suite de `.github/workflows/ci.yml`.
+   - Construye y publica en GHCR las imágenes `api`, `web` y `mcp` con digests inmutables (`@sha256:...`).
+   - Genera `release-manifest.json`, `release.env` y `SHA256SUMS` y publica una GitHub Release `prod-<short_sha>` únicamente desde `main`.
+2. **Temporizador Ubuntu (`infra/systemd/lacasadeljean-prod-updater.timer` + `prod_auto_update.sh`):**
+   - Comprueba cada 5 minutos si existe una nueva GitHub Release aprobada (`prod-*`, no `draft`, no `prerelease`, `git_ref == "main"`).
+   - Usa bloqueo de concurrencia (`flock`) en `/run/lock/lacasadeljean-prod-updater.lock`.
+   - Rechaza cualquier imagen mutable o ajena a `ghcr.io/kevin2523/lacasadeljean-{api,web,mcp}@sha256:...`.
+   - Descarga las imágenes **antes** de tocar contenedores, ejecuta `backup_stack.sh`, aplica `docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod ... up -d --no-build --remove-orphans`, y valida con `smoke_prod.sh`.
+   - Si falla la activación o el smoke check, ejecuta **rollback automático** a `previous_release.env` sin afectar `lacasadeljean-dev` ni los demás contenedores del host.
+
+### Bootstrap único en Ubuntu (solo tras aprobar go-live de PROD)
+
+```bash
+# 1. Preparar checkout limpio de main en /opt/lacasadeljean/prod e infra/env/prod.env (chmod 600, sin CHANGE_ME_*)
+# 2. (Si el paquete GHCR es privado) Guardar PAT de solo lectura (read:packages) en /etc/lacasadeljean-prod/ghcr.token (chmod 600)
+# 3. Ejecutar bootstrap único (habilita el timer sin arrancarlo hasta pasar --enable-now):
+cd /opt/lacasadeljean/prod
+sudo ./infra/scripts/bootstrap_prod_updater.sh
+# 4. Validar en seco antes de activar:
+sudo /opt/lacasadeljean/prod/infra/scripts/prod_auto_update.sh --dry-run
+# 5. Activar timer cuando el operador esté listo:
+sudo systemctl enable --now lacasadeljean-prod-updater.timer
+```
+
+---
+
+## 7. Exposición HTTPS (`tienda.mena.date`) y Evaluación del Cloudflare Tunnel Existente
+
+- **Candidato HTTPS:** `infra/env/prod.env.example` define `PROD_PUBLIC_URL=https://tienda.mena.date` y `CORS_ORIGINS=https://tienda.mena.date`. `infra/cloudflared/config.example.yml` enruta `tienda.mena.date` hacia `http://web:8080` (Nginx ya proxya `/api/`, `/media/` y `/health` hacia `api:8000`).
+- **Compatibilidad del Cloudflare Tunnel existente:** según el inventario del host (`docs/fase4-dev-prod-stacks.md`), el servidor ya ejecuta un contenedor `cloudflared` junto al stack `Mena` (`mena.date`). Arquitectónicamente, **ese túnel existente puede atender `tienda.mena.date`** apuntando a `http://127.0.0.1:4202` (puerto loopback de PROD Web), ahorrando ~96 MiB de RAM frente a levantar un segundo `cloudflared` (`--profile tunnel`), siempre que la zona `mena.date` y el túnel activo estén en la misma cuenta de Cloudflare.
+- **Verificación humana previa al cutover (solo lectura, sin cambiar DNS/túnel aún):**
+  1. En el host Ubuntu: `sudo docker inspect cloudflared --format '{{.HostConfig.NetworkMode}} {{.Args}}'` para confirmar si el túnel es remoto (Zero Trust Dashboard) o basado en archivo `config.yml`.
+  2. En Cloudflare Zero Trust / DNS: confirmar que el túnel activo tiene acceso a la zona `mena.date` antes de crear el Public Hostname `tienda.mena.date -> http://127.0.0.1:4202` (o `http://host.docker.internal:4202` si no usa `network_mode: host`).
+

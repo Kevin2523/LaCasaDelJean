@@ -41,10 +41,13 @@ infra/postgres/data/
 *.dump
 *.bak
 
-# Cloudflare Tunnel credentials (never commit)
+# Cloudflare Tunnel & Systemd updater credentials (never commit)
 infra/cloudflared/*.json
 infra/cloudflared/config.yml
 !infra/cloudflared/config.example.yml
+infra/systemd/*.env
+!infra/systemd/*.env.example
+*.token
 
 # Logs
 logs/
