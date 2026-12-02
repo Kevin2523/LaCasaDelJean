@@ -672,7 +672,7 @@ def create_complete_product(
     )
     product_id = product_detail.id
 
-    set_product_price(
+    set_current_price(
         session,
         product_id,
         PriceCreate(
