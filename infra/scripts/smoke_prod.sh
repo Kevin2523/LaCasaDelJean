@@ -4,14 +4,22 @@
 #   ./infra/scripts/smoke_prod.sh [ENV_FILE] [PROD_PUBLIC_URL]
 # Por defecto:
 #   ENV_FILE=infra/env/prod.env (fallback puertos PROD 8002 / 4202)
-#   PROD_PUBLIC_URL="" (si se pasa, ej. https://tienda.mena.date, valida también HTTPS)
+#   PROD_PUBLIC_URL="" (si se pasa como $2, o con ENABLE_PUBLIC_HTTPS_SMOKE=true, ej. https://lacasadeljean.mena.date)
 #
 # Alcance: solo peticiones HTTP GET/HEAD de lectura; cero mutaciones en PROD.
 
 set -euo pipefail
 
 ENV_FILE="${1:-infra/env/prod.env}"
-PROD_PUBLIC_URL="${2:-${PROD_PUBLIC_URL:-}}"
+EXPLICIT_PUBLIC_URL="${2:-}"
+ENABLE_PUBLIC_HTTPS_SMOKE="${ENABLE_PUBLIC_HTTPS_SMOKE:-false}"
+if [[ -n "${EXPLICIT_PUBLIC_URL}" ]]; then
+  PROD_PUBLIC_URL="${EXPLICIT_PUBLIC_URL}"
+elif [[ "${ENABLE_PUBLIC_HTTPS_SMOKE}" == "true" ]]; then
+  PROD_PUBLIC_URL="${PROD_PUBLIC_URL:-}"
+else
+  PROD_PUBLIC_URL=""
+fi
 
 read_port_from_env() {
   local key="$1"

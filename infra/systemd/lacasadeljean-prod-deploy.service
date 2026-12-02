@@ -4,12 +4,16 @@ Documentation=file:///opt/lacasadeljean/prod/docs/runbook-prod-cicd-autodeploy.m
 After=network-online.target docker.service
 Wants=network-online.target
 Requires=docker.service
+# Opcional al configurar alertas en host: OnFailure=lacasadeljean-prod-alert@%n.service
 
 [Service]
 Type=oneshot
 WorkingDirectory=/opt/lacasadeljean/prod
 Environment=ENABLE_AUTO_DEPLOY=false
 Environment=REQUIRE_BACKUP_CHECK=true
+Environment=PRE_DEPLOY_BACKUP=true
+Environment=ENABLE_PUBLIC_HTTPS_SMOKE=false
+Environment=APPROVED_PROFILES=
 EnvironmentFile=-/etc/lacasadeljean/prod-autodeploy.env
 ExecStart=/opt/lacasadeljean/prod/infra/scripts/deploy_prod_from_registry.sh /opt/lacasadeljean/prod/infra/env/prod.env
 StandardOutput=journal
