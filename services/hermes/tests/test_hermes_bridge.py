@@ -680,3 +680,66 @@ def test_consolidated_create_complete_product_proposal_single_confirmation() -> 
     assert parsed["proposal_id"].startswith("prop_")
     assert f"CONFIRMAR {parsed['proposal_id']}" in parsed["preview"]
     assert "create_complete_product" in parsed["preview"]
+
+
+def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_path) -> None:
+    """Native vision routing (image_url without [Image attached at: ...]) stages matching cached image by SHA-256."""
+    import base64 as _b64
+    from io import BytesIO
+    from PIL import Image
+    from services.hermes.plugins.lacasadeljean_mcp_bridge.media import StagedPhotoRegistry
+
+    cache_dir = tmp_path / "cache" / "images"
+    cache_dir.mkdir(parents=True)
+    buf = BytesIO()
+    Image.new("RGB", (64, 64), color=(30, 80, 160)).save(buf, format="JPEG")
+    jpeg_bytes = buf.getvalue()
+    cached_img = cache_dir / "img_native_test.jpg"
+    cached_img.write_bytes(jpeg_bytes)
+
+    staged = StagedPhotoRegistry(allowed_roots=(cache_dir,))
+    registry = SessionActorRegistry()
+    _, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=registry,
+        staged_photos=staged,
+    )
+    data_url = "data:image/jpeg;base64," + _b64.b64encode(jpeg_bytes).decode("ascii")
+    user_msg = [
+        {"type": "text", "text": "Crea un jean azul talla 30 precio 35 stock 2 borrador"},
+        {"type": "image_url", "image_url": {"url": data_url}},
+    ]
+    assert (
+        pre_llm(
+            session_id="sess-native-img",
+            conversation_id="conv-native-img",
+            platform="telegram",
+            sender_id=ALLOWED_USER_A,
+            user_message=user_msg,
+        )
+        is None
+    )
+
+    raw = handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "cat-jeans",
+                "name": "Jean Azul Nativo",
+                "amount_pab": "35.00",
+                "variants": [{"size": "30", "color": "Azul", "initial_stock": 2}],
+                "publication_status": "draft",
+            },
+            "staged_attachment_id": "latest",
+            "photo_choice": "original",
+            "source_modality": "photo",
+        },
+        session_id="sess-native-img",
+    )
+    parsed = json.loads(raw)
+    assert parsed["ok"] is True, parsed
+    assert parsed["proposal_id"].startswith("prop_")
+    assert "LDJ-JEANAZULNA-" in parsed["preview"]
+    assert "jean-azul-nativo-" in parsed["preview"]
+    assert "img_native_test.jpg" in parsed["preview"]
+

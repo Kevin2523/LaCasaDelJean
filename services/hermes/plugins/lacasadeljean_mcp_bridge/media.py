@@ -443,6 +443,92 @@ class StagedPhotoRegistry:
             self._staged[att_id] = record
         return record
 
+    def stage_from_verified_hashes(
+        self,
+        *,
+        telegram_user_id: int,
+        dm_session_id: str,
+        expected_sha256_set: frozenset[str],
+        ttl_seconds: int | None = None,
+        now: float | None = None,
+    ) -> list[StagedPhoto]:
+        """Stage cached image files whose SHA-256 matches verified multimodal `image_url` hashes.
+
+        Used when Hermes native vision routing attaches `image_url` data URLs inline without
+        including an `[Image attached at: <path>]` text marker. Enforces the exact same
+        allowed-cache-dir, non-symlink, size, SHA-256, and Pillow checks via
+        `stage_from_gateway_path` (fail-closed).
+        """
+        if not expected_sha256_set:
+            raise MediaPolicyError(
+                "IMAGE_PROOF_REQUIRED",
+                "Se requiere prueba multimodal (image_url) para registrar un adjunto de imagen.",
+            )
+        remaining = set(expected_sha256_set)
+        staged: list[StagedPhoto] = []
+        candidates: list[tuple[float, str]] = []
+
+        for raw_root in self._roots():
+            allowed_dir = Path(raw_root)
+            if not allowed_dir.is_dir() or allowed_dir.is_symlink():
+                continue
+            try:
+                entries = list(os.scandir(allowed_dir))
+            except OSError:
+                continue
+            for entry in entries:
+                if entry.is_symlink():
+                    continue
+                if entry.is_file(follow_symlinks=False):
+                    try:
+                        st = entry.stat(follow_symlinks=False)
+                    except OSError:
+                        continue
+                    if 0 < st.st_size <= self._max_bytes:
+                        candidates.append((st.st_mtime, entry.path))
+                elif entry.is_dir(follow_symlinks=False):
+                    try:
+                        sub_entries = list(os.scandir(entry.path))
+                    except OSError:
+                        continue
+                    for sub in sub_entries:
+                        if sub.is_symlink() or not sub.is_file(follow_symlinks=False):
+                            continue
+                        try:
+                            st = sub.stat(follow_symlinks=False)
+                        except OSError:
+                            continue
+                        if 0 < st.st_size <= self._max_bytes:
+                            candidates.append((st.st_mtime, sub.path))
+
+        # Check newest cached files first for O(1) typical match.
+        candidates.sort(key=lambda item: item[0], reverse=True)
+        for _mtime, path in candidates:
+            if not remaining:
+                break
+            try:
+                with open(path, "rb") as fh:
+                    digest = hashlib.sha256(fh.read()).hexdigest()
+            except OSError:
+                continue
+            if digest not in remaining:
+                continue
+            try:
+                rec = self.stage_from_gateway_path(
+                    raw_path=path,
+                    telegram_user_id=telegram_user_id,
+                    dm_session_id=dm_session_id,
+                    expected_sha256_set=expected_sha256_set,
+                    ttl_seconds=ttl_seconds,
+                    now=now,
+                )
+            except MediaPolicyError:
+                continue
+            staged.append(rec)
+            remaining.discard(digest)
+        return staged
+
+
     def resolve_staged_bytes(
         self,
         *,

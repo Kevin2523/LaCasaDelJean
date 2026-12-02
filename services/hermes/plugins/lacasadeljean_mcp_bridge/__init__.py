@@ -24,6 +24,8 @@ import base64
 import json
 import os
 import re
+import unicodedata
+import uuid
 from typing import Any
 
 from .bridge import (
@@ -598,6 +600,7 @@ def build_hooks_and_handlers(
         # Stage ONLY verified multimodal Telegram photos (requires matching image_url data URL hash).
         dm_session = _stable_dm_session(uid)
         img_paths, img_hashes = extract_verified_multimodal_images(user_message)
+        staged_any = False
         for raw_img_path in img_paths:
             try:
                 staged_registry.stage_from_gateway_path(
@@ -607,9 +610,20 @@ def build_hooks_and_handlers(
                     expected_sha256_set=img_hashes,
                     now=_now(),
                 )
+                staged_any = True
             except MediaPolicyError:
                 # Forged markers, hash mismatches, symlinks, or out-of-cache paths are never staged.
                 continue
+        if img_hashes and not staged_any:
+            try:
+                staged_registry.stage_from_verified_hashes(
+                    telegram_user_id=uid,
+                    dm_session_id=dm_session,
+                    expected_sha256_set=img_hashes,
+                    now=_now(),
+                )
+            except MediaPolicyError:
+                pass
         return None
 
     def on_pre_tool_call(
@@ -729,8 +743,50 @@ def build_hooks_and_handlers(
         proposal_args = dict(args.get("arguments") or {})
         modality = args.get("source_modality") or "text"
 
+        def _slugify_token(value: str, *, max_len: int = 40) -> str:
+            normalized = unicodedata.normalize("NFKD", value or "")
+            ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
+            slug = re.sub(r"[^a-z0-9]+", "-", ascii_only.lower()).strip("-")
+            slug = re.sub(r"-{2,}", "-", slug)
+            return (slug[:max_len].strip("-") or "producto")
+
+        def _autofill_product_identifiers(canonical_action: str, proposal_args: dict[str, Any]) -> dict[str, Any]:
+            """Generate clean, collision-resistant SKU/slug/variant SKU when omitted by the operator."""
+            if canonical_action not in ("create_complete_product", "create_product_draft"):
+                return proposal_args
+            out = dict(proposal_args)
+            name = str(out.get("name") or "").strip()
+            suffix = uuid.uuid4().hex[:6]
+            if not str(out.get("sku") or "").strip():
+                prefix = re.sub(r"[^A-Z0-9]+", "", _slugify_token(name, max_len=16).upper())[:10] or "ITEM"
+                out["sku"] = f"LDJ-{prefix}-{suffix.upper()}"
+            if not str(out.get("slug") or "").strip():
+                out["slug"] = f"{_slugify_token(name, max_len=48)}-{suffix}"
+            if canonical_action == "create_complete_product" and isinstance(out.get("variants"), list):
+                product_sku = str(out["sku"]).strip()
+                seen_v_skus: set[str] = set()
+                new_variants: list[dict[str, Any]] = []
+                for idx, raw_v in enumerate(out["variants"], start=1):
+                    if not isinstance(raw_v, dict):
+                        new_variants.append(raw_v)
+                        continue
+                    v = dict(raw_v)
+                    v_sku = str(v.get("sku") or "").strip()
+                    if not v_sku:
+                        size_tok = re.sub(r"[^A-Z0-9]+", "", str(v.get("size") or "U").upper())[:8] or "U"
+                        color_tok = re.sub(r"[^A-Z0-9]+", "", _slugify_token(str(v.get("color") or ""), max_len=10).upper())[:6]
+                        candidate = f"{product_sku}-{size_tok}" + (f"-{color_tok}" if color_tok else "")
+                        if candidate in seen_v_skus:
+                            candidate = f"{candidate}-{idx}"
+                        v["sku"] = candidate
+                    seen_v_skus.add(str(v["sku"]))
+                    new_variants.append(v)
+                out["variants"] = new_variants
+            return out
+
         try:
             canonical_action = normalize_tool_name(action)
+            proposal_args = _autofill_product_identifiers(canonical_action, proposal_args)
             if canonical_action == "attach_product_photo" or (
                 canonical_action == "create_complete_product"
                 and (args.get("staged_attachment_id") or args.get("photo_choice") or args.get("external_candidate_id"))
