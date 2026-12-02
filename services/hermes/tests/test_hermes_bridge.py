@@ -702,7 +702,7 @@ def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_p
     _, pre_llm, _, _, handlers = build_hooks_and_handlers(
         config=_make_config(),
         session_registry=registry,
-        staged_photo_registry=staged,
+        staged_photos=staged,
     )
     data_url = "data:image/jpeg;base64," + _b64.b64encode(jpeg_bytes).decode("ascii")
     user_msg = [
