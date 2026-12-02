@@ -605,6 +605,13 @@ def build_hooks_and_handlers(
         # Stage ONLY verified multimodal Telegram photos (requires matching image_url data URL hash).
         dm_session = _stable_dm_session(uid)
         img_paths, img_hashes = extract_verified_multimodal_images(user_message)
+        if not img_hashes:
+            conv_hist = kwargs.get("conversation_history")
+            if isinstance(conv_hist, list):
+                for entry in reversed(conv_hist):
+                    if isinstance(entry, dict) and entry.get("role") == "user":
+                        img_paths, img_hashes = extract_verified_multimodal_images(entry.get("content"))
+                        break
         staged_any = False
         for raw_img_path in img_paths:
             try:
