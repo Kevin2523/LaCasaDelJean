@@ -265,6 +265,21 @@ class FastAPIClient:
             json_body=body,
         )
 
+    async def create_complete_product(
+        self,
+        *,
+        bearer_token: str,
+        payload: dict[str, Any],
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        return await self._request(
+            "POST",
+            "/api/v1/admin/products/complete",
+            bearer_token=bearer_token,
+            request_id=request_id,
+            json_body=dict(payload),
+        )
+
     async def create_variant(
         self,
         *,

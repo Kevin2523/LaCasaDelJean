@@ -235,4 +235,26 @@ class ProductUpdate(ApiModel):
     publication_status: PublicationStatus | None = None
 
 
+class CompleteProductVariantInput(ApiModel):
+    sku: str = Field(min_length=1, max_length=64)
+    size: str = Field(min_length=1, max_length=32)
+    color: str = Field(min_length=1, max_length=64)
+    color_hex: str | None = Field(default=None, pattern=r"^#[0-9A-Fa-f]{6}$")
+    barcode: str | None = Field(default=None, max_length=64)
+    initial_stock: int = Field(default=0, ge=0)
+
+
+class CompleteProductCreate(ApiModel):
+    category_id: uuid.UUID
+    sku: str = Field(min_length=1, max_length=64)
+    name: str = Field(min_length=1, max_length=180)
+    slug: str = Field(min_length=1, max_length=200, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")
+    description: str | None = None
+    amount_pab: Decimal = Field(gt=0)
+    compare_at_pab: Decimal | None = Field(default=None, gt=0)
+    variants: list[CompleteProductVariantInput] = Field(min_length=1)
+    publication_status: PublicationStatus = PublicationStatus.DRAFT
+    idempotency_key: str = Field(min_length=1, max_length=128)
+
+
 ProductSortBy = Literal["newest", "name_asc", "name_desc", "price_asc", "price_desc"]

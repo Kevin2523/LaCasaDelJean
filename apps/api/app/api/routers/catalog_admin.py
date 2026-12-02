@@ -25,6 +25,7 @@ from app.schemas.catalog import (
     CategoryCreate,
     CategorySummary,
     CategoryUpdate,
+    CompleteProductCreate,
     ImageCreate,
     ImageOut,
     ImageUpdate,
@@ -127,6 +128,24 @@ def create_product(
     db: Session = Depends(get_db),
 ) -> ProductDetail:
     result = catalog_service.create_product(
+        db, payload, actor_user_id=actor.user_id, request_id=request_id
+    )
+    db.commit()
+    return result
+
+
+@router.post(
+    "/products/complete",
+    response_model=ProductDetail,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_complete_product(
+    payload: CompleteProductCreate,
+    actor: AuthenticatedActor = Depends(require_write_access),
+    request_id: str | None = Depends(get_request_id),
+    db: Session = Depends(get_db),
+) -> ProductDetail:
+    result = catalog_service.create_complete_product(
         db, payload, actor_user_id=actor.user_id, request_id=request_id
     )
     db.commit()

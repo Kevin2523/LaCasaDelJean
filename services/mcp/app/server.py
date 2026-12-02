@@ -550,6 +550,116 @@ def create_mcp_app(
         except FastAPIError as exc:
             return _format_error(exc.code, exc.message, exc.details)
 
+    @mcp.tool()
+    async def create_complete_product(
+        category_id: str,
+        sku: str,
+        name: str,
+        slug: str,
+        amount_pab: str,
+        variants: list[dict[str, Any]],
+        idempotency_key: str,
+        approval_proof: str,
+        description: str | None = None,
+        compare_at_pab: str | None = None,
+        publication_status: Literal["draft", "published"] = "draft",
+        image_base64: str | None = None,
+        filename: str | None = None,
+        content_type: str | None = None,
+    ) -> dict[str, Any]:
+        """Atomically create product + variant(s) + PAB price + initial stock + optional photo + optional publish."""
+        try:
+            actor, token, user_id, req_id = await _resolve_actor_and_token()
+            try:
+                norm_amount = f"{Decimal(str(amount_pab)):.2f}"
+                norm_compare = f"{Decimal(str(compare_at_pab)):.2f}" if compare_at_pab is not None else None
+            except InvalidOperation as exc:
+                return _format_error("INVALID_PRICE", f"Monto PAB inválido: {exc}")
+
+            norm_variants = [
+                {
+                    "sku": str(v["sku"]),
+                    "size": str(v["size"]),
+                    "color": str(v["color"]),
+                    "color_hex": v.get("color_hex"),
+                    "barcode": v.get("barcode"),
+                    "initial_stock": int(v.get("initial_stock", 0)),
+                }
+                for v in variants
+            ]
+            scoped_payload: dict[str, Any] = {
+                "category_id": category_id,
+                "sku": sku,
+                "name": name,
+                "slug": slug,
+                "description": description,
+                "amount_pab": norm_amount,
+                "compare_at_pab": norm_compare,
+                "variants": norm_variants,
+                "publication_status": publication_status,
+                "image_b64_sha256": (
+                    hashlib.sha256(str(image_base64).encode("utf-8")).hexdigest()
+                    if image_base64
+                    else None
+                ),
+            }
+            await _verify_and_consume_approval(
+                approval_proof=approval_proof,
+                actor=actor,
+                action="create_complete_product",
+                scoped_payload=scoped_payload,
+                request_id=req_id,
+            )
+
+            async def _do_complete() -> dict[str, Any]:
+                created = await api_client.create_complete_product(
+                    bearer_token=token,
+                    payload={
+                        "category_id": category_id,
+                        "sku": sku,
+                        "name": name,
+                        "slug": slug,
+                        "description": description,
+                        "amount_pab": norm_amount,
+                        "compare_at_pab": norm_compare,
+                        "variants": norm_variants,
+                        "publication_status": publication_status,
+                        "idempotency_key": idempotency_key,
+                    },
+                    request_id=req_id,
+                )
+                if image_base64 and filename and content_type:
+                    raw_bytes = base64.b64decode(image_base64, validate=True)
+                    await api_client.upload_product_image(
+                        bearer_token=token,
+                        product_id=str(created["id"]),
+                        filename=filename,
+                        content_type=content_type,
+                        content=raw_bytes,
+                        is_primary=True,
+                        display_order=0,
+                        request_id=req_id,
+                    )
+                    created = await api_client.get_product_admin(
+                        bearer_token=token,
+                        product_id=str(created["id"]),
+                        request_id=req_id,
+                    )
+                return created
+
+            return await _execute_idempotent_write(
+                actor_user_id=user_id,
+                action="create_complete_product",
+                idempotency_key=idempotency_key,
+                scoped_payload=scoped_payload,
+                request_id=req_id,
+                fn=_do_complete,
+            )
+        except SecurityError as exc:
+            return _format_error(exc.code, exc.message)
+        except FastAPIError as exc:
+            return _format_error(exc.code, exc.message, exc.details)
+
     # -----------------------------------------------------------------------
     # ASGI transport wrapper with Bearer auth + X-Actor-Assertion context
     # -----------------------------------------------------------------------

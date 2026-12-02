@@ -648,3 +648,35 @@ def test_deterministic_variant_price_stock_photo_status_in_gateway() -> None:
     assert photo_fail is not None and photo_fail["action"] == "handled"
     assert "⛔" in photo_fail["reply"]
     assert len(mcp_calls) == 0
+
+
+def test_consolidated_create_complete_product_proposal_single_confirmation() -> None:
+    """One propose_inventory_write(action='create_complete_product') mints ONE prop_id covering product+variant+price+stock+publish."""
+    registry = SessionActorRegistry()
+    _, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=registry,
+    )
+    assert pre_llm(session_id="sess-one-step", conversation_id="conv-1", platform="telegram", sender_id=ALLOWED_USER_A) is None
+
+    raw = handlers[PROPOSAL_TOOL_NAME](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "cat-bermudas",
+                "sku": "BERMUDA-ONE-01",
+                "name": "Bermuda Consolidada",
+                "slug": "bermuda-consolidada",
+                "amount_pab": "25.00",
+                "variants": [{"sku": "BERMUDA-ONE-01-56", "size": "5/6", "color": "Azul", "initial_stock": 1}],
+                "publication_status": "published",
+            },
+            "source_modality": "photo",
+        },
+        session_id="sess-one-step",
+    )
+    parsed = json.loads(raw)
+    assert parsed["ok"] is True
+    assert parsed["proposal_id"].startswith("prop_")
+    assert f"CONFIRMAR {parsed['proposal_id']}" in parsed["preview"]
+    assert "create_complete_product" in parsed["preview"]

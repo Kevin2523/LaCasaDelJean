@@ -730,7 +730,11 @@ def build_hooks_and_handlers(
         modality = args.get("source_modality") or "text"
 
         try:
-            if normalize_tool_name(action) == "attach_product_photo":
+            canonical_action = normalize_tool_name(action)
+            if canonical_action == "attach_product_photo" or (
+                canonical_action == "create_complete_product"
+                and (args.get("staged_attachment_id") or args.get("photo_choice") or args.get("external_candidate_id"))
+            ):
                 proposal_args = _apply_photo_choice(
                     args,
                     proposal_args,

@@ -24,6 +24,7 @@ from app.schemas.catalog import (
     CategoryCreate,
     CategorySummary,
     CategoryUpdate,
+    CompleteProductCreate,
     ImageCreate,
     ImageOut,
     ImageUpdate,
@@ -642,6 +643,87 @@ def update_product(
     )
     session.flush()
     return get_product_admin(session, product.id)
+
+
+def create_complete_product(
+    session: Session,
+    payload: CompleteProductCreate,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    request_id: str | None = None,
+) -> ProductDetail:
+    """Atomically create product + variant(s) + PAB price + initial stock + optional publication in one transaction."""
+    from app.models.enums import StockMovementDirection, StockMovementType
+    from app.schemas.inventory import StockMovementCreate
+    from app.services import inventory as inventory_service
+
+    product_detail = create_product(
+        session,
+        ProductCreate(
+            category_id=payload.category_id,
+            sku=payload.sku,
+            name=payload.name,
+            slug=payload.slug,
+            description=payload.description,
+            publication_status=PublicationStatus.DRAFT,
+        ),
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+    )
+    product_id = product_detail.id
+
+    set_product_price(
+        session,
+        product_id,
+        PriceCreate(
+            amount_pab=payload.amount_pab,
+            compare_at_pab=payload.compare_at_pab,
+            currency="PAB",
+        ),
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+    )
+
+    for idx, v_in in enumerate(payload.variants):
+        variant_out = create_variant(
+            session,
+            product_id,
+            VariantCreate(
+                sku=v_in.sku,
+                size=v_in.size,
+                color=v_in.color,
+                color_hex=v_in.color_hex,
+                barcode=v_in.barcode,
+                publication_status=PublicationStatus.DRAFT,
+            ),
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+        )
+        if v_in.initial_stock > 0:
+            inventory_service.record_stock_movement(
+                session,
+                StockMovementCreate(
+                    variant_id=variant_out.id,
+                    direction=StockMovementDirection.IN,
+                    movement_type=StockMovementType.INITIAL_LOAD,
+                    quantity=v_in.initial_stock,
+                    idempotency_key=f"{payload.idempotency_key}:v{idx}",
+                    reason="Carga inicial consolidada",
+                ),
+                actor_user_id=actor_user_id,
+                request_id=request_id,
+            )
+
+    if payload.publication_status == PublicationStatus.PUBLISHED:
+        return update_product(
+            session,
+            product_id,
+            ProductUpdate(publication_status=PublicationStatus.PUBLISHED),
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+        )
+
+    return get_product_admin(session, product_id)
 
 
 def create_variant(
