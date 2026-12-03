@@ -26,15 +26,16 @@ Definida en `.github/workflows/release-prod-images.yml`:
 4. En el servidor, `deploy_prod_from_registry.sh`:
    - Descarga `release-manifest.json`, `release.env` y `SHA256SUMS` (o lee desde `RELEASE_DIR`), verifica `sha256sum -c SHA256SUMS` y valida que todos los digests coincidan y tengan formato `@sha256:<64hex>`.
    - Descarga cada imagen por su **digest inmutable** y verifica `RepoDigests` localmente.
-   - Valida que `infra/env/prod.env` tenga permisos `600` y cero placeholders (`CHANGE_ME_*` / `REPLACE_WITH_*`).
-   - Ejecuta `backup_stack.sh` (PostgreSQL + media) **antes de cada activación** y aborta inmediatamente si el respaldo falla.
-   - Despliega con `docker compose ... up -d --no-build --remove-orphans` (prohibido reconstruir en el servidor) y activa solo perfiles explícitamente aprobados en `APPROVED_PROFILES` (`mcp`, `hermes`, `tunnel`; vacío por defecto = stack core `postgres` + `api` + `web`).
+   - Valida que `infra/env/prod.env` tenga permisos `600`, variables core completas y cero placeholders (`CHANGE_ME_*` / `REPLACE_WITH_*`) en el stack core o perfiles activos en `APPROVED_PROFILES` (los placeholders de perfiles inactivos como `hermes`/`mcp`/`tunnel` no bloquean una salida core).
+   - Ejecuta `backup_stack.sh` (PostgreSQL + media) **antes de cada activación** (o inmediatamente después del primer bootstrap inicial) y aborta si el respaldo falla.
+   - Despliega con `docker compose ... up -d --no-build --remove-orphans` (prohibido reconstruir en el servidor), aplica migraciones pendientes (`alembic upgrade head`) y activa solo perfiles explícitamente aprobados en `APPROVED_PROFILES` (`mcp`, `hermes`, `tunnel`; vacío por defecto = stack core `postgres` + `api` + `web`).
 
 ---
 
-## 3. Gestión y Rotación de Credenciales GHCR (Permisos Mínimos)
+## 3. Visibilidad GHCR y Gestión de Credenciales (Permisos Mínimos)
 
-- **Principio de mínimo privilegio:** Crear un token dedicado (Fine-grained PAT o Classic PAT de cuenta máquina) con **únicamente** permiso de lectura de paquetes (`read:packages`). **Nunca** otorgar `write:packages`, `repo` ni permisos administrativos.
+- **Opción recomendada para repositorio público (sin PAT en servidor):** Las imágenes `lacasadeljean-api`, `lacasadeljean-web` y `lacasadeljean-mcp` se construyen desde código fuente público sin secretos ni archivos `.env` (`.dockerignore` + `Dockerfile`s verificados). Tras el primer push a GHCR desde `main`, el propietario puede cambiar la visibilidad de los 3 paquetes a **Public** en GitHub Package Settings (`Package settings -> Change visibility -> Public`). Con paquetes públicos no se requiere `docker login` ni rotación de PAT en el servidor.
+- **Opción si se mantienen paquetes privados (principio de mínimo privilegio):** Crear un token dedicado (Fine-grained PAT o Classic PAT de cuenta máquina) con **únicamente** permiso de lectura de paquetes (`read:packages`). **Nunca** otorgar `write:packages`, `repo` ni permisos administrativos.
 - **Almacenamiento seguro:** El token se registra exclusivamente en el keychain/config de Docker del usuario `root` (`/root/.docker/config.json`, permisos `600`/`700`) mediante `--password-stdin`. **Prohibido** guardar el token GHCR en `infra/env/prod.env`, `/etc/lacasadeljean/prod-autodeploy.env` o Git.
 - **Rotación periódica (recomendado cada <= 90 días):**
   1. Generar un nuevo PAT con alcance exclusivo `read:packages` y expiración <= 90 días.
@@ -68,14 +69,13 @@ Definida en `.github/workflows/release-prod-images.yml`:
    sudo chmod 600 infra/env/prod.env
    ```
 3. Autenticar Docker en GHCR con el token `read:packages` (ver sección 3).
-4. Desplegar imágenes inmutables verificadas (`--no-build`), generar el primer backup y validar restore aislado:
+4. Desplegar stack core inicial (`postgres` + `api` + `web`) con `deploy_prod_from_registry.sh` (aplica `alembic upgrade head`, ejecuta `smoke_prod.sh` y genera el primer backup post-bootstrap) y validar restore aislado:
    ```bash
-   # Obtener release-manifest.json, release.env y SHA256SUMS del release aprobado y validar:
-   sha256sum -c SHA256SUMS
-   set -a && . ./release.env && set +a
-   sudo -E docker compose -f docker-compose.yml -f docker-compose.prod.yml -p lacasadeljean-prod --env-file infra/env/prod.env up -d --no-build
-   sudo ./infra/scripts/backup_stack.sh infra/env/prod.env /var/backups/lacasadeljean
+   sudo ENABLE_AUTO_DEPLOY=true REQUIRE_BACKUP_CHECK=false PRE_DEPLOY_BACKUP=true APPROVED_PROFILES="" \
+     ./infra/scripts/deploy_prod_from_registry.sh infra/env/prod.env
    ```
+   *(Alternativa manual equivalente: `set -a && . ./release.env && set +a`, `up -d --no-build`, `exec -T api alembic upgrade head`, `smoke_prod.sh` y `backup_stack.sh`).*
+   Luego ejecutar el drill de restore aislado sobre el backup generado y crear el usuario administrador inicial (`bootstrap_admin`).
 5. Instalar unidades `systemd` (habilitar `ENABLE_AUTO_DEPLOY=true` y `APPROVED_PROFILES` solo cuando esté aprobado):
    ```bash
    sudo mkdir -p /etc/lacasadeljean /var/lib/lacasadeljean/prod

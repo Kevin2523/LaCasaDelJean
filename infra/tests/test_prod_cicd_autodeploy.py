@@ -212,6 +212,7 @@ def test_deploy_prod_linux_success_idempotency_backup_gate_and_rollback(tmp_path
         f"""#!/usr/bin/env bash
 set -euo pipefail
 if [[ "$1" == "pull" ]]; then
+  echo "pull ${{@: -1}}" >> '{events_log}'
   exit 0
 elif [[ "$1" == "image" && "$2" == "inspect" ]]; then
   echo "${{@: -1}}"
@@ -227,6 +228,8 @@ elif [[ "$1" == "compose" ]]; then
   done
   if [[ "$1" == "up" ]]; then
     echo "up args=$* profiles=[${{profiles# }}] API_IMAGE=${{API_IMAGE:-}}" >> '{events_log}'
+  elif [[ "$1" == "exec" ]]; then
+    echo "exec args=$*" >> '{events_log}'
   elif [[ "$1" == "ps" ]]; then
     if [[ "${{2:-}}" == "postgres" ]]; then
       if [[ "$(cat '{pg_running_flag}')" == "yes" ]]; then
@@ -300,18 +303,22 @@ exit 0
     )
     assert r_blocked.returncode != 0
 
-    # 2. Primer despliegue exitoso: backup antes de up --no-build, sin perfiles, smoke HTTPS gated
+    # 2. Primer despliegue exitoso: backup antes de up --no-build, sin perfiles, sin pull de mcp, alembic antes de smoke
     base_env["ENABLE_AUTO_DEPLOY"] = "true"
     r_first = subprocess.run(
         ["bash", str(script), str(env_file)], env=base_env, capture_output=True, text=True
     )
     assert r_first.returncode == 0, r_first.stderr
     lines = events_log.read_text(encoding="utf-8").splitlines()
-    assert lines[0] == "backup"
-    assert "--no-build" in lines[1]
-    assert "profiles=[]" in lines[1]
-    assert f"sha256:{'1' * 64}" in lines[1]
-    assert "https://lacasadeljean.mena.date" not in lines[2]
+    assert lines[0] == f"pull ghcr.io/kevin2523/lacasadeljean-api@sha256:{'1' * 64}"
+    assert lines[1] == f"pull ghcr.io/kevin2523/lacasadeljean-web@sha256:{'1' * 64}"
+    assert not any("lacasadeljean-mcp" in l for l in lines[:3])
+    assert lines[2] == "backup"
+    assert "--no-build" in lines[3]
+    assert "profiles=[]" in lines[3]
+    assert f"sha256:{'1' * 64}" in lines[3]
+    assert lines[4] == "exec args=exec -T api alembic upgrade head"
+    assert "https://lacasadeljean.mena.date" not in lines[5]
 
     # 3. Segunda ejecución idempotente (sin backup ni up)
     count_before = len(lines)
@@ -349,14 +356,40 @@ exit 0
     smoke_mode.write_text("ok", encoding="utf-8")
     base_env["APPROVED_PROFILES"] = "tunnel"
     base_env["ENABLE_PUBLIC_HTTPS_SMOKE"] = "true"
+    env_file_tunnel = _make_prod_env(
+        tmp_path / "prod_tunnel.env",
+        mode=0o600,
+        extra="CLOUDFLARE_TUNNEL_TOKEN=real_tunnel_token_value\n",
+    )
     r_prof = subprocess.run(
-        ["bash", str(script), str(env_file)], env=base_env, capture_output=True, text=True
+        ["bash", str(script), str(env_file_tunnel)], env=base_env, capture_output=True, text=True
     )
     assert r_prof.returncode == 0, r_prof.stderr
-    tail = events_log.read_text(encoding="utf-8").splitlines()[-3:]
+    tail = events_log.read_text(encoding="utf-8").splitlines()[-4:]
     assert tail[0] == "backup"
     assert "profiles=[tunnel]" in tail[1]
-    assert "https://lacasadeljean.mena.date" in tail[2]
+    assert tail[2] == "exec args=exec -T api alembic upgrade head"
+    assert "https://lacasadeljean.mena.date" in tail[3]
+
+    # 7. Perfil mcp aprobado sí descarga imagen mcp
+    events_before_mcp = len(events_log.read_text(encoding="utf-8").splitlines())
+    base_env["APPROVED_PROFILES"] = "mcp"
+    base_env["ENABLE_PUBLIC_HTTPS_SMOKE"] = "false"
+    env_file_mcp = _make_prod_env(
+        tmp_path / "prod_mcp.env",
+        mode=0o600,
+        extra=(
+            "HERMES_MCP_SHARED_SECRET=real_shared_secret\n"
+            "MCP_ACTOR_ASSERTION_SECRET=real_actor_secret\n"
+            "MCP_APPROVAL_SIGNING_SECRET=real_signing_secret\n"
+        ),
+    )
+    r_mcp = subprocess.run(
+        ["bash", str(script), str(env_file_mcp)], env=base_env, capture_output=True, text=True
+    )
+    assert r_mcp.returncode == 0, r_mcp.stderr
+    new_lines = events_log.read_text(encoding="utf-8").splitlines()[events_before_mcp:]
+    assert any(f"pull ghcr.io/kevin2523/lacasadeljean-mcp@sha256:{'2' * 64}" == l for l in new_lines)
 
 
 @pytest.mark.skipif(
@@ -396,17 +429,116 @@ def test_deploy_prod_linux_rejects_bad_env_tampered_manifest_and_mutable_tag(
     assert r_perm.returncode != 0
     assert "permisos 600" in r_perm.stderr
 
-    # B. Placeholders sin reemplazar
+    # B. Placeholders sin reemplazar en variables core
     placeholder_env = _make_prod_env(
         tmp_path / "placeholder.env",
         mode=0o600,
-        extra="OPENAI_API_KEY=CHANGE_ME_PROD_OPENAI_API_KEY\n",
+        extra="EXTRA_CORE_SECRET=CHANGE_ME_CORE_SECRET\n",
     )
     r_ph = subprocess.run(
         ["bash", str(script), str(placeholder_env)], env=base_env, capture_output=True, text=True
     )
     assert r_ph.returncode != 0
-    assert "placeholders" in r_ph.stderr.lower()
+    assert "placeholder" in r_ph.stderr.lower()
+
+    # B2. Placeholders en perfiles inactivos NO bloquean salida core-only
+    core_with_inactive_placeholders = _make_prod_env(
+        tmp_path / "core_inactive_placeholders.env",
+        mode=0o600,
+        extra=(
+            "API_IMAGE=ghcr.io/kevin2523/lacasadeljean-api@sha256:REPLACE_WITH_API_DIGEST\n"
+            "TELEGRAM_BOT_TOKEN=CHANGE_ME_PROD_TELEGRAM_BOT_TOKEN\n"
+            "OPENAI_API_KEY=CHANGE_ME_PROD_OPENAI_API_KEY\n"
+            "NOUS_API_KEY=CHANGE_ME_PROD_NOUS_API_KEY\n"
+            "VOICE_TOOLS_OPENAI_KEY=CHANGE_ME_PROD_VOICE_TOOLS_OPENAI_KEY\n"
+            "GROQ_API_KEY=CHANGE_ME_PROD_GROQ_API_KEY\n"
+            "CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_PROD_CLOUDFLARE_TUNNEL_TOKEN\n"
+        ),
+    )
+    bin_dir = tmp_path / "bin_core_ok"
+    bin_dir.mkdir()
+    core_events = tmp_path / "core_events.log"
+    mock_docker_ok = bin_dir / "docker"
+    mock_docker_ok.write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "pull" ]]; then
+  exit 0
+elif [[ "$1" == "image" && "$2" == "inspect" ]]; then
+  echo "${{@: -1}}"
+elif [[ "$1" == "compose" ]]; then
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|-p|--env-file) shift 2 ;;
+      --profile) shift 2 ;;
+      *) break ;;
+    esac
+  done
+  if [[ "$1" == "up" || "$1" == "exec" ]]; then
+    echo "$*" >> '{core_events}'
+  elif [[ "$1" == "ps" ]]; then
+    if [[ "${{2:-}}" != "postgres" ]]; then
+      echo "cid_api"
+    fi
+  fi
+elif [[ "$1" == "inspect" ]]; then
+  echo "healthy"
+fi
+""",
+        encoding="utf-8",
+    )
+    mock_docker_ok.chmod(mock_docker_ok.stat().st_mode | stat.S_IEXEC)
+    mock_backup_ok = bin_dir / "backup.sh"
+    mock_backup_ok.write_text(
+        f"""#!/usr/bin/env bash
+echo "post_bootstrap_backup" >> '{core_events}'
+""",
+        encoding="utf-8",
+    )
+    mock_backup_ok.chmod(mock_backup_ok.stat().st_mode | stat.S_IEXEC)
+    mock_smoke_ok = bin_dir / "smoke.sh"
+    mock_smoke_ok.write_text(
+        f"""#!/usr/bin/env bash
+echo "smoke" >> '{core_events}'
+""",
+        encoding="utf-8",
+    )
+    mock_smoke_ok.chmod(mock_smoke_ok.stat().st_mode | stat.S_IEXEC)
+
+    bootstrap_env = dict(
+        base_env,
+        DOCKER_BIN=str(mock_docker_ok),
+        BACKUP_SCRIPT=str(mock_backup_ok),
+        SMOKE_SCRIPT=str(mock_smoke_ok),
+        REQUIRE_BACKUP_CHECK="false",
+        STATE_DIR=str(tmp_path / "state_bootstrap"),
+        HEALTH_TIMEOUT_SECONDS="5",
+    )
+    r_core_ok = subprocess.run(
+        ["bash", str(script), str(core_with_inactive_placeholders)],
+        env=bootstrap_env,
+        capture_output=True,
+        text=True,
+    )
+    assert r_core_ok.returncode == 0, r_core_ok.stderr
+    core_log_lines = core_events.read_text(encoding="utf-8").splitlines()
+    assert core_log_lines[-3:] == [
+        "exec -T api alembic upgrade head",
+        "smoke",
+        "post_bootstrap_backup",
+    ]
+
+    # B3. Perfil activo con placeholder sí es rechazado
+    hermes_env = dict(base_env, APPROVED_PROFILES="hermes")
+    r_hermes_ph = subprocess.run(
+        ["bash", str(script), str(core_with_inactive_placeholders)],
+        env=hermes_env,
+        capture_output=True,
+        text=True,
+    )
+    assert r_hermes_ph.returncode != 0
+    assert "hermes" in r_hermes_ph.stderr.lower() or "mcp" in r_hermes_ph.stderr.lower()
 
     # C. Perfil no aprobado en COMPOSE_PROFILES
     good_env = _make_prod_env(

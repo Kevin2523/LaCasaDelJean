@@ -94,6 +94,52 @@ read_env_var() {
   read_env_var_from_file "${ENV_FILE}" "$1" "$2"
 }
 
+is_known_profile() {
+  case "$1" in
+    mcp|hermes|tunnel) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+PROFILE_ARGS=()
+NORMALIZED_APPROVED_PROFILES=""
+
+has_approved_profile() {
+  local target="$1"
+  local p=""
+  for p in ${NORMALIZED_APPROVED_PROFILES}; do
+    if [[ "${p}" == "${target}" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+is_profile_var_active() {
+  local key="$1"
+  case "${key}" in
+    API_IMAGE|WEB_IMAGE|MCP_IMAGE)
+      # Inyectadas desde release.env tras verificar SHA256SUMS y digests inmutables.
+      return 1
+      ;;
+    CLOUDFLARE_TUNNEL_TOKEN)
+      has_approved_profile tunnel
+      return $?
+      ;;
+    HERMES_MCP_SHARED_SECRET|MCP_ACTOR_ASSERTION_SECRET|MCP_APPROVAL_SIGNING_SECRET|MCP_PORT)
+      has_approved_profile mcp || has_approved_profile hermes
+      return $?
+      ;;
+    HERMES_IMAGE_TAG|HERMES_MCP_URL|TELEGRAM_BOT_TOKEN|TELEGRAM_ALLOWED_USERS|HERMES_PROPOSAL_TTL_SECONDS|HERMES_LLM_PROVIDER|HERMES_MODEL|OPENAI_API_KEY|NOUS_API_KEY|HERMES_STT_PROVIDER|HERMES_STT_MODEL|VOICE_TOOLS_OPENAI_KEY|GROQ_API_KEY)
+      has_approved_profile hermes
+      return $?
+      ;;
+    *)
+      return 0
+      ;;
+  esac
+}
+
 validate_env_file() {
   local env_path="$1"
   if [[ "${env_path}" == *.example ]]; then
@@ -113,20 +159,60 @@ validate_env_file() {
     die "ENV_FILE (${env_path}) debe tener permisos 600 (actual: ${perms}). Ejecute: chmod 600 ${env_path}"
   fi
 
-  if grep -qE '^[[:space:]]*[^#].*(CHANGE_ME_|REPLACE_WITH_)' "${env_path}"; then
-    die "ENV_FILE (${env_path}) contiene placeholders sin reemplazar (CHANGE_ME_* / REPLACE_WITH_*)."
+  local core_key=""
+  for core_key in POSTGRES_PASSWORD DATABASE_URL JWT_SECRET_KEY CORS_ORIGINS; do
+    local core_val=""
+    core_val="$(read_env_var_from_file "${env_path}" "${core_key}" '')"
+    if [[ -z "${core_val}" ]]; then
+      die "ENV_FILE (${env_path}) no define la variable core obligatoria '${core_key}'."
+    fi
+    if [[ "${core_val}" == *CHANGE_ME_* || "${core_val}" == *REPLACE_WITH_* ]]; then
+      die "ENV_FILE (${env_path}) contiene placeholder sin reemplazar en variable core '${core_key}'."
+    fi
+  done
+
+  if has_approved_profile tunnel; then
+    local tunnel_tok=""
+    tunnel_tok="$(read_env_var_from_file "${env_path}" CLOUDFLARE_TUNNEL_TOKEN '')"
+    if [[ -z "${tunnel_tok}" || "${tunnel_tok}" == *CHANGE_ME_* || "${tunnel_tok}" == *REPLACE_WITH_* ]]; then
+      die "Perfil 'tunnel' activo requiere CLOUDFLARE_TUNNEL_TOKEN real en ${env_path}."
+    fi
   fi
-}
 
-is_known_profile() {
-  case "$1" in
-    mcp|hermes|tunnel) return 0 ;;
-    *) return 1 ;;
-  esac
-}
+  if has_approved_profile mcp || has_approved_profile hermes; then
+    local mcp_key=""
+    for mcp_key in HERMES_MCP_SHARED_SECRET MCP_ACTOR_ASSERTION_SECRET MCP_APPROVAL_SIGNING_SECRET; do
+      local mcp_val=""
+      mcp_val="$(read_env_var_from_file "${env_path}" "${mcp_key}" '')"
+      if [[ -z "${mcp_val}" || "${mcp_val}" == *CHANGE_ME_* || "${mcp_val}" == *REPLACE_WITH_* ]]; then
+        die "Perfil 'mcp/hermes' activo requiere '${mcp_key}' real en ${env_path}."
+      fi
+    done
+  fi
 
-PROFILE_ARGS=()
-NORMALIZED_APPROVED_PROFILES=""
+  if has_approved_profile hermes; then
+    local tg_tok=""
+    tg_tok="$(read_env_var_from_file "${env_path}" TELEGRAM_BOT_TOKEN '')"
+    if [[ -z "${tg_tok}" || "${tg_tok}" == *CHANGE_ME_* || "${tg_tok}" == *REPLACE_WITH_* ]]; then
+      die "Perfil 'hermes' activo requiere TELEGRAM_BOT_TOKEN real en ${env_path}."
+    fi
+  fi
+
+  local line=""
+  while IFS= read -r line || [[ -n "${line}" ]]; do
+    [[ "${line}" =~ ^[[:space:]]*# ]] && continue
+    [[ "${line}" =~ ^[[:space:]]*$ ]] && continue
+    if [[ "${line}" =~ ^[[:space:]]*([A-Za-z_][A-Za-z0-9_]*)[[:space:]]*=(.*)$ ]]; then
+      local key="${BASH_REMATCH[1]}"
+      local val="${BASH_REMATCH[2]}"
+      if [[ "${val}" == *CHANGE_ME_* || "${val}" == *REPLACE_WITH_* ]]; then
+        if is_profile_var_active "${key}"; then
+          die "ENV_FILE (${env_path}) contiene placeholders sin reemplazar en '${key}' (CHANGE_ME_* / REPLACE_WITH_*)."
+        fi
+      fi
+    fi
+  done < "${env_path}"
+}
 
 build_profile_args() {
   local raw_approved="${APPROVED_PROFILES//,/ }"
@@ -171,6 +257,7 @@ if [[ "${ENABLE_AUTO_DEPLOY}" != "true" ]]; then
   die "ENABLE_AUTO_DEPLOY no es 'true'. Despliegue automático bloqueado por seguridad hasta completar bootstrap, backups y verificación."
 fi
 
+build_profile_args
 validate_env_file "${ENV_FILE}"
 
 mkdir -p "${STATE_DIR}" "$(dirname "${LOCK_FILE}")"
@@ -183,8 +270,6 @@ fi
 COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME:-$(read_env_var COMPOSE_PROJECT_NAME lacasadeljean-prod)}"
 PROD_PUBLIC_URL="${PROD_PUBLIC_URL:-$(read_env_var PROD_PUBLIC_URL '')}"
 ENABLE_PUBLIC_HTTPS_SMOKE="${ENABLE_PUBLIC_HTTPS_SMOKE:-$(read_env_var ENABLE_PUBLIC_HTTPS_SMOKE false)}"
-
-build_profile_args
 
 CURRENT_STATE_FILE="${STATE_DIR}/current_release.env"
 PREVIOUS_STATE_FILE="${STATE_DIR}/previous_release.env"
@@ -335,11 +420,15 @@ if [[ -f "${CURRENT_STATE_FILE}" ]]; then
   fi
 fi
 
-log "Descargando y verificando digests inmutables: api=${NEW_API_IMAGE}, web=${NEW_WEB_IMAGE}, mcp=${NEW_MCP_IMAGE}"
+log "Descargando y verificando digests inmutables: api=${NEW_API_IMAGE}, web=${NEW_WEB_IMAGE}"
 pull_and_verify_digest "${NEW_API_IMAGE}"
 pull_and_verify_digest "${NEW_WEB_IMAGE}"
-pull_and_verify_digest "${NEW_MCP_IMAGE}"
+if has_approved_profile mcp || has_approved_profile hermes; then
+  log "Descargando y verificando digest inmutable de perfil activo: mcp=${NEW_MCP_IMAGE}"
+  pull_and_verify_digest "${NEW_MCP_IMAGE}"
+fi
 
+INITIAL_BOOTSTRAP="false"
 if [[ "${PRE_DEPLOY_BACKUP}" == "true" ]]; then
   PG_CID="$(API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_MCP_IMAGE}" compose_cmd ps -q postgres 2>/dev/null || true)"
   if [[ -n "${PG_CID}" ]]; then
@@ -350,6 +439,7 @@ if [[ "${PRE_DEPLOY_BACKUP}" == "true" ]]; then
   elif [[ -f "${CURRENT_STATE_FILE}" ]]; then
     die "Contenedor postgres no está en ejecución para backup pre-activación; despliegue abortado."
   else
+    INITIAL_BOOTSTRAP="true"
     log "Bootstrap inicial sin contenedor postgres previo; se omite backup pre-activación en esta primera creación."
   fi
 fi
@@ -384,6 +474,12 @@ if ! wait_for_api_healthy; then
   rollback_previous
 fi
 
+log "Aplicando migraciones Alembic pendientes en API..."
+if ! API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_MCP_IMAGE}" compose_cmd exec -T api alembic upgrade head; then
+  log "Migración Alembic falló."
+  rollback_previous
+fi
+
 if ! run_smoke_gate; then
   log "Smoke check de PROD falló."
   rollback_previous
@@ -399,5 +495,12 @@ WEB_IMAGE=${NEW_WEB_IMAGE}
 MCP_IMAGE=${NEW_MCP_IMAGE}
 EOF
 mv "${CURRENT_STATE_FILE}.tmp" "${CURRENT_STATE_FILE}"
+
+if [[ "${INITIAL_BOOTSTRAP}" == "true" ]]; then
+  log "Ejecutando backup inicial post-bootstrap (PostgreSQL + media)..."
+  if ! COMPOSE_PROJECT_NAME="${COMPOSE_PROJECT_NAME}" "${BACKUP_SCRIPT}" "${ENV_FILE}" "${BACKUP_ROOT}"; then
+    die "Bootstrap completado pero el backup inicial post-bootstrap falló; revise antes de habilitar autodeploy."
+  fi
+fi
 
 log "Despliegue PROD completado y verificado correctamente (release=${NEW_RELEASE_VERSION})."
