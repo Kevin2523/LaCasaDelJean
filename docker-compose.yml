@@ -1,0 +1,234 @@
+name: ${COMPOSE_PROJECT_NAME:-lacasadeljean-v2}
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-lacasadeljean_v2}
+      POSTGRES_USER: ${POSTGRES_USER:-lacasadeljean}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Define POSTGRES_PASSWORD en el archivo env antes de iniciar}
+      TZ: ${TZ:-America/Bogota}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./infra/postgres/init:/docker-entrypoint-initdb.d:ro
+    networks:
+      - db_internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER:-lacasadeljean} -d $${POSTGRES_DB:-lacasadeljean_v2}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${POSTGRES_CPU_LIMIT:-0.50}"
+          memory: ${POSTGRES_MEM_LIMIT:-256M}
+
+  api:
+    build:
+      context: ./apps/api
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      DATABASE_URL: ${DATABASE_URL:?Define DATABASE_URL en el archivo env antes de iniciar}
+      MEDIA_ROOT: ${MEDIA_ROOT:-/app/storage/media}
+      CORS_ORIGINS: ${CORS_ORIGINS:-http://127.0.0.1:4200,http://localhost:4200}
+      HERMES_MCP_SHARED_SECRET: ${HERMES_MCP_SHARED_SECRET:-}
+    ports:
+      - "127.0.0.1:${API_PORT:-8000}:8000"
+    volumes:
+      - media_data:/app/storage/media
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db_internal
+      - app_edge
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${API_CPU_LIMIT:-0.75}"
+          memory: ${API_MEM_LIMIT:-384M}
+
+  web:
+    build:
+      context: ./apps/web
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    ports:
+      - "${WEB_BIND_HOST:-127.0.0.1}:${WEB_PORT:-4200}:8080"
+    depends_on:
+      - api
+    networks:
+      - app_edge
+    read_only: true
+    tmpfs:
+      - /tmp
+      - /var/cache/nginx:uid=101,gid=101,mode=0755
+      - /var/run:uid=101,gid=101,mode=0755
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${WEB_CPU_LIMIT:-0.25}"
+          memory: ${WEB_MEM_LIMIT:-128M}
+
+  mcp:
+    build:
+      context: ./services/mcp
+      dockerfile: Dockerfile
+    profiles:
+      - mcp
+      - hermes
+    restart: unless-stopped
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      API_INTERNAL_URL: http://api:8000
+      HERMES_MCP_SHARED_SECRET: ${HERMES_MCP_SHARED_SECRET:-}
+      MCP_ACTOR_ASSERTION_SECRET: ${MCP_ACTOR_ASSERTION_SECRET:-}
+      MCP_APPROVAL_SIGNING_SECRET: ${MCP_APPROVAL_SIGNING_SECRET:-}
+      MCP_PORT: ${MCP_PORT:-8010}
+    depends_on:
+      - api
+    networks:
+      - app_edge
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${MCP_CPU_LIMIT:-0.25}"
+          memory: ${MCP_MEM_LIMIT:-192M}
+
+  hermes_init:
+    image: alpine:3.20
+    profiles:
+      - hermes
+    restart: "no"
+    command: ["sh", "/usr/local/bin/init-hermes-config.sh"]
+    environment:
+      HERMES_DATA_DIR: /opt/data
+      HERMES_UID: ${HERMES_UID:-10000}
+      HERMES_GID: ${HERMES_GID:-10000}
+      HERMES_FORCE_CONFIG_RESET: ${HERMES_FORCE_CONFIG_RESET:-false}
+    volumes:
+      - hermes_data:/opt/data
+      - ./services/hermes/config/config.yaml:/opt/data/config.template.yaml:ro
+      - ./services/hermes/scripts/init-hermes-config.sh:/usr/local/bin/init-hermes-config.sh:ro
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${HERMES_INIT_CPU_LIMIT:-0.25}"
+          memory: ${HERMES_INIT_MEM_LIMIT:-64M}
+
+  hermes:
+    image: nousresearch/hermes-agent:${HERMES_IMAGE_TAG:-v0.23.4}
+    profiles:
+      - hermes
+    restart: unless-stopped
+    command: ["gateway", "run"]
+    env_file:
+      - path: ${ENV_FILE:-.env}
+        required: false
+    environment:
+      APP_ENV: ${APP_ENV:-development}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      TZ: ${TZ:-America/Bogota}
+      HERMES_HOME: /opt/data
+      HERMES_MCP_URL: ${HERMES_MCP_URL:-http://mcp:8010/mcp}
+      HERMES_MCP_SHARED_SECRET: ${HERMES_MCP_SHARED_SECRET:-}
+      MCP_ACTOR_ASSERTION_SECRET: ${MCP_ACTOR_ASSERTION_SECRET:-}
+      MCP_APPROVAL_SIGNING_SECRET: ${MCP_APPROVAL_SIGNING_SECRET:-}
+      TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
+      TELEGRAM_ALLOWED_USERS: ${TELEGRAM_ALLOWED_USERS:-}
+      HERMES_PROPOSAL_TTL_SECONDS: ${HERMES_PROPOSAL_TTL_SECONDS:-120}
+      HERMES_LLM_PROVIDER: ${HERMES_LLM_PROVIDER:-openai-codex}
+      HERMES_MODEL: ${HERMES_MODEL:-gpt-6.2-sol}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      NOUS_API_KEY: ${NOUS_API_KEY:-}
+      GROQ_API_KEY: ${GROQ_API_KEY:-}
+      HERMES_STT_PROVIDER: ${HERMES_STT_PROVIDER:-openai}
+      HERMES_STT_MODEL: ${HERMES_STT_MODEL:-whisper-1}
+      VOICE_TOOLS_OPENAI_KEY: ${VOICE_TOOLS_OPENAI_KEY:-}
+    volumes:
+      - hermes_data:/opt/data
+      - ./services/hermes/config/config.yaml:/opt/data/config.template.yaml:ro
+      - ./services/hermes/config/SOUL.md:/opt/data/SOUL.md:ro
+      - ./services/hermes/plugins/lacasadeljean_mcp_bridge:/opt/data/plugins/lacasadeljean_mcp_bridge:ro
+    depends_on:
+      hermes_init:
+        condition: service_completed_successfully
+      mcp:
+        condition: service_started
+    networks:
+      - app_edge
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${HERMES_CPU_LIMIT:-0.75}"
+          memory: ${HERMES_MEM_LIMIT:-512M}
+
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles:
+      - tunnel
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - web
+      - api
+    networks:
+      - app_edge
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    deploy:
+      resources:
+        limits:
+          cpus: "${CLOUDFLARED_CPU_LIMIT:-0.25}"
+          memory: ${CLOUDFLARED_MEM_LIMIT:-96M}
+
+networks:
+  db_internal:
+    driver: bridge
+    internal: true
+  app_edge:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  media_data:
+  hermes_data:
