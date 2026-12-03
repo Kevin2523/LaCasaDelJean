@@ -1,6 +1,6 @@
 import { PublicationStatus } from './catalog.models';
 
-export type AdminRole = 'admin' | 'operator' | 'viewer';
+export type AdminRole = 'super_admin' | 'admin' | 'operator' | 'viewer';
 
 export interface AuthUser {
   id: string;
@@ -191,4 +191,60 @@ export interface AuditEventListQuery {
   action?: string;
   page?: number;
   page_size?: number;
+}
+
+export type ServiceLogSource = 'hermes' | 'mcp' | 'api';
+export type ServiceLogLevel = 'INFO' | 'WARNING' | 'ERROR';
+
+export interface ServiceLog {
+  id: string;
+  source: ServiceLogSource | string;
+  level: ServiceLogLevel | string;
+  event_type: string;
+  message: string;
+  actor_telegram_id: number | null;
+  actor_user_id: string | null;
+  request_id: string | null;
+  details: Record<string, unknown>;
+  created_at: string;
+}
+
+export interface ServiceLogRetentionInfo {
+  retention_days: number;
+  storage_backend: string;
+  historical_scope_note: string;
+}
+
+export interface ServiceLogPage {
+  items: ServiceLog[];
+  total: number;
+  page: number;
+  page_size: number;
+  total_pages: number;
+  retention: ServiceLogRetentionInfo;
+}
+
+export interface ServiceLogQuery {
+  source?: ServiceLogSource;
+  level?: ServiceLogLevel;
+  event_type?: string;
+  request_id?: string;
+  search?: string;
+  date_from?: string;
+  date_to?: string;
+  page?: number;
+  page_size?: number;
+}
+
+export interface SuperAdminOverview {
+  total_products: number;
+  published_products: number;
+  draft_products: number;
+  archived_products: number;
+  service_logs_total: number;
+  hermes_logs_total: number;
+  mcp_logs_total: number;
+  error_logs_24h: number;
+  audit_events_total: number;
+  retention: ServiceLogRetentionInfo;
 }

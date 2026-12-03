@@ -24,6 +24,7 @@ EXPECTED_TABLES = {
     "stock_balances",
     "stock_movements",
     "audit_events",
+    "service_logs",
     "mcp_consumed_nonces",
     "mcp_idempotency_records",
 }

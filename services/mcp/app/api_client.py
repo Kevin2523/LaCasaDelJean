@@ -166,6 +166,41 @@ class FastAPIClient:
         if resp.status_code != 200:
             raise self._parse_error(resp)
 
+    async def emit_service_log(
+        self,
+        *,
+        source: str,
+        level: str,
+        event_type: str,
+        message: str,
+        actor_telegram_id: int | None = None,
+        request_id: str | None = None,
+        details: dict[str, Any] | None = None,
+    ) -> None:
+        """Best-effort emission of a redacted operational log to FastAPI."""
+        headers = {"X-Internal-MCP-Token": self._settings.hermes_mcp_shared_secret}
+        if request_id:
+            headers["X-Request-ID"] = request_id
+        payload: dict[str, Any] = {
+            "source": source,
+            "level": level,
+            "event_type": event_type,
+            "message": message,
+            "request_id": request_id,
+            "details": details or {},
+        }
+        if actor_telegram_id is not None:
+            payload["actor_telegram_id"] = actor_telegram_id
+        try:
+            async with self._client() as client:
+                await client.post(
+                    "/api/v1/internal/mcp/logs",
+                    json=payload,
+                    headers=headers,
+                )
+        except Exception:
+            pass
+
     async def _request(
         self,
         method: str,

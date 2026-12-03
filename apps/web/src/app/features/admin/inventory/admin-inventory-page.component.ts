@@ -209,7 +209,7 @@ import { ConfirmDialogComponent } from '../components/confirm-dialog.component';
                     <td class="px-4 py-3 text-right">
                       <div class="inline-flex items-center gap-2">
                         <a
-                          [routerLink]="['/admin/productos', item.id]"
+                          [routerLink]="[basePrefix(), 'productos', item.id]"
                           class="rounded-lg border border-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-denim hover:bg-denim-soft"
                         >
                           {{ auth.canWrite() ? 'Gestionar' : 'Ver detalle' }}
@@ -227,6 +227,16 @@ import { ConfirmDialogComponent } from '../components/confirm-dialog.component';
                           >
                             {{ item.publication_status === 'published' ? 'Pasar a borrador' : 'Publicar' }}
                           </button>
+                          @if (item.publication_status !== 'archived') {
+                            <button
+                              type="button"
+                              (click)="requestArchiveProduct(item)"
+                              class="rounded-lg border border-red-300 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-800 hover:bg-red-100"
+                              title="Archivar producto (soft delete)"
+                            >
+                              Archivar
+                            </button>
+                          }
                         }
                       </div>
                     </td>
@@ -526,6 +536,10 @@ export class AdminInventoryPageComponent implements OnInit {
     this.createModalOpen.set(true);
   }
 
+  basePrefix(): string {
+    return this.router.url.startsWith('/superadmin') ? '/superadmin' : '/admin';
+  }
+
   syncSlugFromName(name: string): void {
     this.newProduct.slug = name
       .toLowerCase()
@@ -565,7 +579,7 @@ export class AdminInventoryPageComponent implements OnInit {
           this.closeConfirm();
           this.createModalOpen.set(false);
           this.feedbackMessage.set(`Producto "${created.name}" creado correctamente.`);
-          void this.router.navigate(['/admin/productos', created.id]);
+          void this.router.navigate([this.basePrefix(), 'productos', created.id]);
         },
         error: (err: unknown) => {
           this.confirmBusy.set(false);
@@ -600,6 +614,38 @@ export class AdminInventoryPageComponent implements OnInit {
           this.closeConfirm();
           this.feedbackMessage.set(
             `Estado de "${item.name}" actualizado a ${this.statusLabel(nextStatus)}.`
+          );
+          this.loadProducts();
+        },
+        error: (err: unknown) => {
+          this.confirmBusy.set(false);
+          this.closeConfirm();
+          this.errorMessage.set(this.adminApi.extractErrorMessage(err));
+        },
+      });
+    };
+    this.confirmOpen.set(true);
+  }
+
+  requestArchiveProduct(item: ProductListItem): void {
+    this.confirmTitle.set('Confirmar archivo (eliminación segura)');
+    this.confirmMessage.set(
+      `¿Deseas archivar "${item.name}"? Se ocultará del catálogo público y se archivarán sus variantes, preservando el historial de stock y auditoría.`
+    );
+    this.confirmDetails.set([
+      `SKU: ${item.sku}`,
+      `Estado actual: ${this.statusLabel(item.publication_status)}`,
+      'Acción: Soft delete (archivo reversible, sin pérdida de auditoría)',
+    ]);
+    this.confirmLabel.set('Sí, archivar producto');
+    this.pendingAction = () => {
+      this.confirmBusy.set(true);
+      this.adminApi.archiveProduct(item.id).subscribe({
+        next: () => {
+          this.confirmBusy.set(false);
+          this.closeConfirm();
+          this.feedbackMessage.set(
+            `Producto "${item.name}" archivado correctamente (soft delete).`
           );
           this.loadProducts();
         },

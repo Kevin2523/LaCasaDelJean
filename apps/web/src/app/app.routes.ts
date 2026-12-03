@@ -85,12 +85,67 @@ export const routes: Routes = [
       },
       {
         path: 'auditoria',
-        canActivate: [adminRoleGuard(['admin'])],
+        canActivate: [adminRoleGuard(['super_admin', 'admin'])],
         loadComponent: () =>
           import('./features/admin/audit/admin-audit-page.component').then(
             (m) => m.AdminAuditPageComponent
           ),
         title: 'Auditoría — Panel Admin',
+      },
+    ],
+  },
+  {
+    path: 'superadmin/login',
+    canActivate: [adminGuestGuard],
+    data: { superAdminPortal: true },
+    loadComponent: () =>
+      import('./features/admin/admin-login/admin-login-page.component').then(
+        (m) => m.AdminLoginPageComponent
+      ),
+    title: 'Acceso Superadministrador — La Casa del Jean',
+  },
+  {
+    path: 'superadmin',
+    canActivate: [adminAuthGuard, adminRoleGuard(['super_admin'])],
+    loadComponent: () =>
+      import('./features/admin/layout/admin-shell.component').then((m) => m.AdminShellComponent),
+    children: [
+      {
+        path: '',
+        redirectTo: 'logs',
+        pathMatch: 'full',
+      },
+      {
+        path: 'logs',
+        loadComponent: () =>
+          import('./features/admin/superadmin-logs/superadmin-logs-page.component').then(
+            (m) => m.SuperAdminLogsPageComponent
+          ),
+        title: 'Logs Hermes y MCP — Superadmin',
+      },
+      {
+        path: 'inventario',
+        loadComponent: () =>
+          import('./features/admin/inventory/admin-inventory-page.component').then(
+            (m) => m.AdminInventoryPageComponent
+          ),
+        title: 'Inventario — Superadmin',
+      },
+      {
+        path: 'productos/:id',
+        loadComponent: () =>
+          import('./features/admin/product-editor/admin-product-editor-page.component').then(
+            (m) => m.AdminProductEditorPageComponent
+          ),
+        title: 'Gestionar Producto — Superadmin',
+      },
+      {
+        path: 'categorias',
+        loadComponent: () =>
+          import('./features/admin/categories/admin-categories-page.component').then(
+            (m) => m.AdminCategoriesPageComponent
+          ),
+        title: 'Categorías — Superadmin',
       },
     ],
   },

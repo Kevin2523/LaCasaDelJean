@@ -58,6 +58,7 @@ def _create_user(
 def _login(client: TestClient, email: str, password: str) -> dict:
     resp = client.post("/api/v1/auth/login", json={"email": email, "password": password})
     assert resp.status_code == 200, resp.text
+    client.cookies.clear()
     return resp.json()
 
 
