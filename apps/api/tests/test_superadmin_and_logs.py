@@ -22,7 +22,7 @@ TEST_JWT_SECRET = "test-only-super-secret-jwt-key-with-at-least-48-chars-123456"
 TEST_MCP_SECRET = "test-internal-mcp-shared-secret-32-chars-min"
 
 
-def _make_client(engine: Engine) -> TestClient:
+def _make_client(engine: Engine, *, base_url: str = "http://testserver") -> TestClient:
     settings = Settings(
         app_env="test",
         jwt_secret_key=TEST_JWT_SECRET,
@@ -30,7 +30,7 @@ def _make_client(engine: Engine) -> TestClient:
         access_token_ttl_minutes=60,
     )
     app = create_app(session_factory=build_session_factory(engine), settings=settings)
-    return TestClient(app)
+    return TestClient(app, base_url=base_url)
 
 
 def _create_user(
@@ -142,11 +142,10 @@ def test_cookie_session_and_csrf_protection(
     db_session.add(cat)
     db_session.commit()
 
-    client = _make_client(migrated_db)
+    client = _make_client(migrated_db, base_url="https://testserver")
     login_resp = client.post(
         "/api/v1/auth/login",
         json={"email": "super@lcdj.test", "password": "StrongSecret#2026!"},
-        headers={"X-Forwarded-Proto": "https"},
     )
     assert login_resp.status_code == 200, login_resp.text
     set_cookie_headers = login_resp.headers.get_list("set-cookie")
