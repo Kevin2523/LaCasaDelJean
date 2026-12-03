@@ -120,6 +120,15 @@ def create_mcp_app(
             )
         except FastAPIError as exc:
             if exc.status_code == 403 and "replay" in exc.message.lower():
+                await api_client.emit_service_log(
+                    source="mcp",
+                    level="WARNING",
+                    event_type="mcp_approval_rejected",
+                    message=f"Rechazo de approval_proof (replay) para acción '{action}'.",
+                    actor_telegram_id=actor.telegram_user_id,
+                    request_id=request_id,
+                    details={"action": action, "code": "APPROVAL_REPLAYED"},
+                )
                 raise SecurityError("APPROVAL_REPLAYED", "approval_proof ya fue utilizado (un solo uso).", status_code=403) from exc
             raise
 
@@ -155,6 +164,14 @@ def create_mcp_app(
             request_id=request_id,
         )
         if claim["state"] == "completed":
+            await api_client.emit_service_log(
+                source="mcp",
+                level="INFO",
+                event_type="mcp_idempotency_replay",
+                message=f"Replay idempotente MCP para '{action}'.",
+                request_id=request_id,
+                details={"action": action, "idempotency_key": key},
+            )
             return {"ok": True, "idempotent_replay": True, "data": claim["response_body"]}
 
         try:
@@ -181,6 +198,14 @@ def create_mcp_app(
             response_status=200,
             response_body=data,
             request_id=request_id,
+        )
+        await api_client.emit_service_log(
+            source="mcp",
+            level="INFO",
+            event_type="mcp_write_executed",
+            message=f"Escritura MCP '{action}' ejecutada correctamente.",
+            request_id=request_id,
+            details={"action": action, "idempotency_key": key},
         )
         return {"ok": True, "idempotent_replay": False, "data": data}
 

@@ -209,7 +209,7 @@ import { ConfirmDialogComponent } from '../components/confirm-dialog.component';
                     <td class="px-4 py-3 text-right">
                       <div class="inline-flex items-center gap-2">
                         <a
-                          [routerLink]="['/admin/productos', item.id]"
+                          [routerLink]="[basePrefix(), 'productos', item.id]"
                           class="rounded-lg border border-border-strong bg-white px-3 py-1.5 text-xs font-semibold text-denim hover:bg-denim-soft"
                         >
                           {{ auth.canWrite() ? 'Gestionar' : 'Ver detalle' }}
@@ -536,6 +536,10 @@ export class AdminInventoryPageComponent implements OnInit {
     this.createModalOpen.set(true);
   }
 
+  basePrefix(): string {
+    return this.router.url.startsWith('/superadmin') ? '/superadmin' : '/admin';
+  }
+
   syncSlugFromName(name: string): void {
     this.newProduct.slug = name
       .toLowerCase()
@@ -575,7 +579,7 @@ export class AdminInventoryPageComponent implements OnInit {
           this.closeConfirm();
           this.createModalOpen.set(false);
           this.feedbackMessage.set(`Producto "${created.name}" creado correctamente.`);
-          void this.router.navigate(['/admin/productos', created.id]);
+          void this.router.navigate([this.basePrefix(), 'productos', created.id]);
         },
         error: (err: unknown) => {
           this.confirmBusy.set(false);

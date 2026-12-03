@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { API_BASE_URL } from '../../../core/config/api-config';
@@ -65,5 +65,26 @@ describe('AdminProductEditorPageComponent image fallback', () => {
     img.src = 'http://localhost/already-handled.jpg';
     component.onImageError({ target: img } as unknown as Event, sampleProduct);
     expect(img.src).toBe('http://localhost/already-handled.jpg');
+  });
+
+  it('opens danger confirmation dialog and archives product from editor', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+    (component as unknown as { productId: string }).productId = 'prod-1';
+    component.product.set(sampleProduct);
+
+    component.requestArchiveConfirm(sampleProduct);
+    expect(component.confirmOpen()).toBeTrue();
+    expect(component.confirmTone()).toBe('danger');
+
+    component.executeConfirm();
+
+    const delReq = httpMock.expectOne('/api/v1/admin/products/prod-1');
+    expect(delReq.request.method).toBe('DELETE');
+    delReq.flush({ ...sampleProduct, publication_status: 'archived' });
+
+    expect(component.confirmOpen()).toBeFalse();
+    expect(component.product()?.publication_status).toBe('archived');
+    expect(component.feedbackMessage()).toContain('archivado');
+    httpMock.verify();
   });
 });

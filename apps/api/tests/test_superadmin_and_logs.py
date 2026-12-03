@@ -315,3 +315,44 @@ def test_internal_log_ingestion_redaction_filters_and_pagination(
     assert item["details"]["image_base64"] == REDACTED_VALUE
     assert item["details"]["tool"] == "search"
     assert body["retention"]["storage_backend"] == "postgresql"
+
+
+def test_mcp_actor_exchange_automatically_populates_service_logs(
+    migrated_db: Engine, db_session: Session
+) -> None:
+    from datetime import datetime, timedelta, timezone
+
+    roles = ensure_default_roles(db_session)
+    super_user = User(
+        role_id=roles["super_admin"].id,
+        email="super-mcp@lcdj.test",
+        full_name="Super MCP",
+        password_hash=hash_password("StrongSecret#2026!"),
+        is_active=True,
+        telegram_user_id=5934098780,
+    )
+    db_session.add(super_user)
+    db_session.commit()
+
+    client = _make_client(migrated_db)
+    ex_resp = client.post(
+        "/api/v1/internal/mcp/exchange",
+        headers={"X-Internal-MCP-Token": TEST_MCP_SECRET, "X-Request-ID": "req-ex-1"},
+        json={
+            "telegram_user_id": 5934098780,
+            "actor_jti": f"jti-{uuid.uuid4().hex}",
+            "actor_expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+        },
+    )
+    assert ex_resp.status_code == 200, ex_resp.text
+
+    super_token = _login_bearer(client, "super-mcp@lcdj.test")
+    logs_resp = client.get(
+        "/api/v1/superadmin/logs?source=mcp&event_type=mcp_actor_exchange",
+        headers={"Authorization": f"Bearer {super_token}"},
+    )
+    assert logs_resp.status_code == 200, logs_resp.text
+    data = logs_resp.json()
+    assert data["total"] >= 1
+    assert data["items"][0]["request_id"] == "req-ex-1"
+    assert data["items"][0]["actor_telegram_id"] == 5934098780

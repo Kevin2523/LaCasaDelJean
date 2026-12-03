@@ -1,6 +1,6 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, signal } from '@angular/core';
-import { ActivatedRoute, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { AuthService } from '../../../core/services/auth.service';
 
 @Component({
@@ -71,7 +71,7 @@ import { AuthService } from '../../../core/services/auth.service';
           <!-- Navigation -->
           <nav aria-label="Navegación administrativa" class="mt-5 space-y-1 px-3">
             <a
-              routerLink="/admin/inventario"
+              [routerLink]="[basePrefix(), 'inventario']"
               (click)="mobileSidebarOpen.set(false)"
               routerLinkActive="bg-white/15 text-white font-semibold"
               class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm text-[#e7ddd1] transition-colors hover:bg-white/10 hover:text-white"
@@ -79,7 +79,7 @@ import { AuthService } from '../../../core/services/auth.service';
               <span>Inventario y Productos</span>
             </a>
             <a
-              routerLink="/admin/categorias"
+              [routerLink]="[basePrefix(), 'categorias']"
               (click)="mobileSidebarOpen.set(false)"
               routerLinkActive="bg-white/15 text-white font-semibold"
               class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm text-[#e7ddd1] transition-colors hover:bg-white/10 hover:text-white"
@@ -179,8 +179,13 @@ export class AdminShellComponent implements OnInit {
 
   constructor(
     readonly auth: AuthService,
-    private readonly route: ActivatedRoute
+    private readonly route: ActivatedRoute,
+    private readonly router: Router
   ) {}
+
+  basePrefix(): string {
+    return this.router.url.startsWith('/superadmin') ? '/superadmin' : '/admin';
+  }
 
   ngOnInit(): void {
     this.auth.verifySession().subscribe();
