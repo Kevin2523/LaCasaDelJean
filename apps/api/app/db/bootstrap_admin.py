@@ -75,14 +75,22 @@ def bootstrap_admin_user(
     email: str,
     password: str,
     full_name: str = "Administrador Principal",
+    telegram_user_id: int | None = None,
 ) -> BootstrapResult:
     """Create the initial admin user idempotently with a secure scrypt hash."""
+    if telegram_user_id is not None and telegram_user_id <= 0:
+        raise ValueError("BOOTSTRAP_ADMIN_TELEGRAM_USER_ID must be a positive integer.")
+
     clean_email, clean_password = validate_bootstrap_credentials(email, password)
     roles = ensure_default_roles(session)
     admin_role = roles["admin"]
 
     existing = session.scalar(select(User).where(func.lower(User.email) == clean_email))
     if existing is not None:
+        if telegram_user_id is not None and existing.telegram_user_id is None:
+            existing.telegram_user_id = telegram_user_id
+            existing.updated_at = utcnow()
+            session.flush()
         return BootstrapResult(created=False, email=existing.email, role=admin_role.name)
 
     now = utcnow()
@@ -91,6 +99,7 @@ def bootstrap_admin_user(
         email=clean_email,
         full_name=full_name.strip() or "Administrador Principal",
         password_hash=hash_password(clean_password),
+        telegram_user_id=telegram_user_id,
         is_active=True,
         created_at=now,
         updated_at=now,
@@ -105,7 +114,12 @@ def bootstrap_admin_user(
             entity_id=admin_user.id,
             action="admin_bootstrapped",
             before_state=None,
-            after_state={"email": admin_user.email, "role": admin_role.name, "is_active": True},
+            after_state={
+                "email": admin_user.email,
+                "role": admin_role.name,
+                "is_active": True,
+                "telegram_user_id": telegram_user_id,
+            },
             event_metadata={"source": "bootstrap_admin"},
             created_at=now,
         )
@@ -119,6 +133,12 @@ def main() -> None:
     email = os.getenv("BOOTSTRAP_ADMIN_EMAIL")
     password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
     full_name = os.getenv("BOOTSTRAP_ADMIN_FULL_NAME", "Administrador Principal")
+    raw_telegram_id = (os.getenv("BOOTSTRAP_ADMIN_TELEGRAM_USER_ID") or "").strip()
+    telegram_user_id: int | None = None
+    if raw_telegram_id:
+        if not raw_telegram_id.isdigit() or int(raw_telegram_id) <= 0:
+            raise ValueError("BOOTSTRAP_ADMIN_TELEGRAM_USER_ID must be a positive integer.")
+        telegram_user_id = int(raw_telegram_id)
 
     engine = build_engine()
     session_factory = build_session_factory(engine)
@@ -129,6 +149,7 @@ def main() -> None:
                 email=email or "",
                 password=password or "",
                 full_name=full_name,
+                telegram_user_id=telegram_user_id,
             )
     status_label = "created" if result.created else "already exists"
     print(f"Admin bootstrap ({status_label}): {result.email} [{result.role}]")
