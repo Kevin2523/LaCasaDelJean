@@ -478,7 +478,9 @@ elif [[ "$1" == "compose" ]]; then
   if [[ "$1" == "up" || "$1" == "exec" ]]; then
     echo "$*" >> '{core_events}'
   elif [[ "$1" == "ps" ]]; then
-    if [[ "${{2:-}}" != "postgres" ]]; then
+    if [[ "$*" == *"postgres"* ]]; then
+      :
+    else
       echo "cid_api"
     fi
   fi
@@ -523,7 +525,8 @@ echo "smoke" >> '{core_events}'
     )
     assert r_core_ok.returncode == 0, r_core_ok.stderr
     core_log_lines = core_events.read_text(encoding="utf-8").splitlines()
-    assert core_log_lines[-3:] == [
+    assert core_log_lines == [
+        "up -d --no-build --remove-orphans",
         "exec -T api alembic upgrade head",
         "smoke",
         "post_bootstrap_backup",
