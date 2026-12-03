@@ -416,7 +416,7 @@ wait_for_service_running() {
     if [[ -n "${cid}" ]]; then
       local status=""
       status="$("${DOCKER_BIN}" inspect --format '{{.State.Status}}' "${cid}" 2>/dev/null || true)"
-      if [[ "${status}" == "running" ]]; then
+      if [[ "${status}" == "running" || "${status}" == "healthy" ]]; then
         return 0
       fi
     fi
