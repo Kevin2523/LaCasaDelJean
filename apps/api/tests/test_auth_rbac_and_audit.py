@@ -99,14 +99,19 @@ def test_admin_bootstrap_validation_idempotency_and_login(
     assert res1.email == "admin@lacasadeljean.co"
     assert res1.role == "admin"
 
-    # Idempotent second call
+    # Idempotent second call (links telegram_user_id if previously unset)
     res2 = bootstrap_admin_user(
         db_session,
         email="admin@lacasadeljean.co",
         password="UltraSecureAdmin#2026!",
+        telegram_user_id=5934098780,
     )
     assert res2.created is False
     db_session.commit()
+
+    linked_admin = db_session.scalar(select(User).where(User.email == "admin@lacasadeljean.co"))
+    assert linked_admin is not None
+    assert linked_admin.telegram_user_id == 5934098780
 
     # Bootstrapped admin can log in and audit event exists
     client = _make_client(migrated_db)

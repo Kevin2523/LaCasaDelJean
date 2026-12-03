@@ -391,6 +391,39 @@ exit 0
     new_lines = events_log.read_text(encoding="utf-8").splitlines()[events_before_mcp:]
     assert any(f"pull ghcr.io/kevin2523/lacasadeljean-mcp@sha256:{'2' * 64}" == l for l in new_lines)
 
+    # 8. Full-profile mcp,hermes (SIN tunnel) con credenciales mínimas OAuth openai-codex
+    events_before_full = len(events_log.read_text(encoding="utf-8").splitlines())
+    base_env["APPROVED_PROFILES"] = "mcp,hermes"
+    base_env["ENABLE_PUBLIC_HTTPS_SMOKE"] = "false"
+    env_file_full = _make_prod_env(
+        tmp_path / "prod_full_oauth.env",
+        mode=0o600,
+        extra=(
+            "HERMES_MCP_SHARED_SECRET=real_shared_secret\n"
+            "MCP_ACTOR_ASSERTION_SECRET=real_actor_secret\n"
+            "MCP_APPROVAL_SIGNING_SECRET=real_signing_secret\n"
+            "TELEGRAM_BOT_TOKEN=123456:real_telegram_token\n"
+            "TELEGRAM_ALLOWED_USERS=5934098780\n"
+            "HERMES_LLM_PROVIDER=openai-codex\n"
+            "HERMES_MODEL=gpt-6.2-sol\n"
+            "OPENAI_API_KEY=\n"
+            "NOUS_API_KEY=\n"
+            "VOICE_TOOLS_OPENAI_KEY=\n"
+            "GROQ_API_KEY=\n"
+            "CLOUDFLARE_TUNNEL_TOKEN=CHANGE_ME_PROD_CLOUDFLARE_TUNNEL_TOKEN\n"
+        ),
+    )
+    r_full = subprocess.run(
+        ["bash", str(script), str(env_file_full)], env=base_env, capture_output=True, text=True
+    )
+    assert r_full.returncode == 0, r_full.stderr
+    full_lines = events_log.read_text(encoding="utf-8").splitlines()[events_before_full:]
+    assert any("profiles=[mcp hermes]" in l for l in full_lines)
+    assert not any("tunnel" in l for l in full_lines)
+    assert "APPROVED_PROFILES=mcp hermes" in (state_dir / "current_release.env").read_text(
+        encoding="utf-8"
+    )
+
 
 @pytest.mark.skipif(
     shutil.which("bash") is None
@@ -598,3 +631,75 @@ echo "smoke" >> '{core_events}'
     )
     assert r_mut.returncode != 0
     assert "inválido" in r_mut.stderr.lower() or "inmutable" in r_mut.stderr.lower()
+
+    # F. Perfil hermes exige TELEGRAM_ALLOWED_USERS numérico no vacío
+    empty_allowlist_env = _make_prod_env(
+        tmp_path / "empty_allowlist.env",
+        mode=0o600,
+        extra=(
+            "HERMES_MCP_SHARED_SECRET=real_shared_secret\n"
+            "MCP_ACTOR_ASSERTION_SECRET=real_actor_secret\n"
+            "MCP_APPROVAL_SIGNING_SECRET=real_signing_secret\n"
+            "TELEGRAM_BOT_TOKEN=123456:real_telegram_token\n"
+            "TELEGRAM_ALLOWED_USERS=\n"
+        ),
+    )
+    r_empty_tg = subprocess.run(
+        ["bash", str(script), str(empty_allowlist_env)],
+        env=dict(base_env, APPROVED_PROFILES="mcp,hermes"),
+        capture_output=True,
+        text=True,
+    )
+    assert r_empty_tg.returncode != 0
+    assert "telegram_allowed_users" in r_empty_tg.stderr.lower()
+
+    bad_allowlist_env = _make_prod_env(
+        tmp_path / "bad_allowlist.env",
+        mode=0o600,
+        extra=(
+            "HERMES_MCP_SHARED_SECRET=real_shared_secret\n"
+            "MCP_ACTOR_ASSERTION_SECRET=real_actor_secret\n"
+            "MCP_APPROVAL_SIGNING_SECRET=real_signing_secret\n"
+            "TELEGRAM_BOT_TOKEN=123456:real_telegram_token\n"
+            "TELEGRAM_ALLOWED_USERS=@operador\n"
+        ),
+    )
+    r_bad_tg = subprocess.run(
+        ["bash", str(script), str(bad_allowlist_env)],
+        env=dict(base_env, APPROVED_PROFILES="mcp,hermes"),
+        capture_output=True,
+        text=True,
+    )
+    assert r_bad_tg.returncode != 0
+    assert "telegram_allowed_users" in r_bad_tg.stderr.lower()
+
+    # G. Si gh existe pero no está autenticado, hace fallback a curl sin fallar en auth
+    unauth_bin = tmp_path / "unauth_bin"
+    unauth_bin.mkdir()
+    fake_gh = unauth_bin / "gh"
+    fake_gh.write_text("#!/usr/bin/env bash\nexit 1\n", encoding="utf-8")
+    fake_gh.chmod(fake_gh.stat().st_mode | stat.S_IEXEC)
+    curl_log = tmp_path / "curl.log"
+    fake_curl = unauth_bin / "curl"
+    fake_curl.write_text(
+        f"""#!/usr/bin/env bash
+echo "$*" >> '{curl_log}'
+exit 1
+""",
+        encoding="utf-8",
+    )
+    fake_curl.chmod(fake_curl.stat().st_mode | stat.S_IEXEC)
+    env_fallback = dict(
+        base_env,
+        RELEASE_DIR="",
+        GH_BIN=str(fake_gh),
+        CURL_BIN=str(fake_curl),
+    )
+    env_fallback.pop("GH_TOKEN", None)
+    subprocess.run(
+        ["bash", str(script), str(clean_env)],
+        env=env_fallback,
+        capture_output=True,
+        text=True,
+    )
+    assert curl_log.is_file() and "releases/latest/download" in curl_log.read_text(encoding="utf-8")

@@ -196,6 +196,15 @@ validate_env_file() {
     if [[ -z "${tg_tok}" || "${tg_tok}" == *CHANGE_ME_* || "${tg_tok}" == *REPLACE_WITH_* ]]; then
       die "Perfil 'hermes' activo requiere TELEGRAM_BOT_TOKEN real en ${env_path}."
     fi
+
+    local tg_allowed=""
+    tg_allowed="$(read_env_var_from_file "${env_path}" TELEGRAM_ALLOWED_USERS '')"
+    if [[ -z "${tg_allowed}" || "${tg_allowed}" == *CHANGE_ME_* || "${tg_allowed}" == *REPLACE_WITH_* ]]; then
+      die "Perfil 'hermes' activo requiere TELEGRAM_ALLOWED_USERS con al menos un ID numérico en ${env_path}."
+    fi
+    if [[ ! "${tg_allowed}" =~ ^[0-9]+([[:space:]]*,[[:space:]]*[0-9]+)*$ ]]; then
+      die "TELEGRAM_ALLOWED_USERS debe contener únicamente IDs numéricos separados por coma en ${env_path}."
+    fi
   fi
 
   local line=""
@@ -301,7 +310,7 @@ fetch_and_verify_release() {
       [[ -f "${RELEASE_DIR}/${f}" ]] || die "Falta ${f} en RELEASE_DIR (${RELEASE_DIR})"
       cp "${RELEASE_DIR}/${f}" "${RELEASE_STAGE_DIR}/${f}"
     done
-  elif command -v "${GH_BIN}" >/dev/null 2>&1; then
+  elif command -v "${GH_BIN}" >/dev/null 2>&1 && { [[ -n "${GH_TOKEN:-}" ]] || "${GH_BIN}" auth status >/dev/null 2>&1; }; then
     if [[ -n "${RELEASE_TAG}" ]]; then
       "${GH_BIN}" release download "${RELEASE_TAG}" \
         -R "${GITHUB_REPO}" \
@@ -397,6 +406,41 @@ wait_for_api_healthy() {
   return 1
 }
 
+wait_for_service_running() {
+  local service_name="$1"
+  local timeout_secs="${2:-20}"
+  local deadline=$(( $(date +%s) + timeout_secs ))
+  while (( $(date +%s) < deadline )); do
+    local cid=""
+    cid="$(API_IMAGE="${API_IMAGE:-${NEW_API_IMAGE}}" WEB_IMAGE="${WEB_IMAGE:-${NEW_WEB_IMAGE}}" MCP_IMAGE="${MCP_IMAGE:-${NEW_MCP_IMAGE}}" compose_cmd ps -q "${service_name}" 2>/dev/null || true)"
+    if [[ -n "${cid}" ]]; then
+      local status=""
+      status="$("${DOCKER_BIN}" inspect --format '{{.State.Status}}' "${cid}" 2>/dev/null || true)"
+      if [[ "${status}" == "running" || "${status}" == "healthy" ]]; then
+        return 0
+      fi
+    fi
+    sleep 2
+  done
+  return 1
+}
+
+wait_for_approved_profile_services() {
+  if has_approved_profile mcp || has_approved_profile hermes; then
+    if ! wait_for_service_running mcp 20; then
+      log "Servicio 'mcp' no alcanzó estado 'running'."
+      return 1
+    fi
+  fi
+  if has_approved_profile hermes; then
+    if ! wait_for_service_running hermes 20; then
+      log "Servicio 'hermes' no alcanzó estado 'running'."
+      return 1
+    fi
+  fi
+  return 0
+}
+
 run_smoke_gate() {
   if [[ "${ENABLE_PUBLIC_HTTPS_SMOKE}" == "true" && -n "${PROD_PUBLIC_URL}" ]]; then
     "${SMOKE_SCRIPT}" "${ENV_FILE}" "${PROD_PUBLIC_URL}"
@@ -471,6 +515,11 @@ fi
 
 if ! wait_for_api_healthy; then
   log "Healthcheck de api expiró tras ${HEALTH_TIMEOUT_SECONDS}s."
+  rollback_previous
+fi
+
+if ! wait_for_approved_profile_services; then
+  log "Servicios de perfiles aprobados no quedaron en estado running."
   rollback_previous
 fi
 
