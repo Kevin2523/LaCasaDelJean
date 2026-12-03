@@ -710,23 +710,43 @@ def create_mcp_app(
         async def dispatch(self, request: Request, call_next: Any) -> Response:
             if request.url.path == "/health":
                 return await call_next(request)
+            req_id = request.headers.get("X-Request-ID") or f"mcp-{uuid.uuid4().hex[:12]}"
             try:
                 verify_bearer_token(
                     request.headers.get("Authorization"),
                     cfg.hermes_mcp_shared_secret,
                 )
             except SecurityError as exc:
+                await api_client.emit_service_log(
+                    source="mcp",
+                    level="WARNING",
+                    event_type="mcp_auth_rejected",
+                    message=f"Rechazo de autenticación MCP: {exc.code}",
+                    request_id=req_id,
+                    details={"path": request.url.path, "code": exc.code},
+                )
                 return JSONResponse(
                     _format_error(exc.code, exc.message),
                     status_code=exc.status_code,
                 )
 
             actor_token = _current_actor_header.set(request.headers.get("X-Actor-Assertion"))
-            req_id_token = _current_request_id.set(
-                request.headers.get("X-Request-ID") or f"mcp-{uuid.uuid4().hex[:12]}"
-            )
+            req_id_token = _current_request_id.set(req_id)
             try:
-                return await call_next(request)
+                response = await call_next(request)
+                await api_client.emit_service_log(
+                    source="hermes",
+                    level="WARNING" if response.status_code >= 400 else "INFO",
+                    event_type="hermes_mcp_request",
+                    message=f"Solicitud Hermes -> MCP {request.method} {request.url.path} (HTTP {response.status_code})",
+                    request_id=req_id,
+                    details={
+                        "method": request.method,
+                        "path": request.url.path,
+                        "status_code": response.status_code,
+                    },
+                )
+                return response
             finally:
                 _current_actor_header.reset(actor_token)
                 _current_request_id.reset(req_id_token)

@@ -13,10 +13,13 @@ import {
   PriceCreateRequest,
   ProductCreateRequest,
   ProductUpdateRequest,
+  ServiceLogPage,
+  ServiceLogQuery,
   StockBalance,
   StockMovement,
   StockMovementCreateRequest,
   StockMovementResult,
+  SuperAdminOverview,
   VariantCreateRequest,
   VariantUpdateRequest,
 } from '../models/admin.models';
@@ -98,6 +101,12 @@ export class AdminApiService {
     return this.http.patch<ProductDetail>(
       `${this.baseUrl}/api/v1/admin/products/${encodeURIComponent(productId)}`,
       payload
+    );
+  }
+
+  archiveProduct(productId: string): Observable<ProductDetail> {
+    return this.http.delete<ProductDetail>(
+      `${this.baseUrl}/api/v1/admin/products/${encodeURIComponent(productId)}`
     );
   }
 
@@ -197,6 +206,39 @@ export class AdminApiService {
     if (query.page_size !== undefined) params = params.set('page_size', String(query.page_size));
     return this.http.get<PaginatedResponse<AuditEvent>>(
       `${this.baseUrl}/api/v1/admin/audit-events`,
+      { params }
+    );
+  }
+
+  // Super Admin Observability (super_admin role only)
+  getSuperAdminOverview(): Observable<SuperAdminOverview> {
+    return this.http.get<SuperAdminOverview>(`${this.baseUrl}/api/v1/superadmin/overview`);
+  }
+
+  listServiceLogs(query: ServiceLogQuery = {}): Observable<ServiceLogPage> {
+    let params = new HttpParams();
+    if (query.source) params = params.set('source', query.source);
+    if (query.level) params = params.set('level', query.level);
+    if (query.event_type?.trim()) params = params.set('event_type', query.event_type.trim());
+    if (query.request_id?.trim()) params = params.set('request_id', query.request_id.trim());
+    if (query.search?.trim()) params = params.set('search', query.search.trim());
+    if (query.date_from) params = params.set('date_from', query.date_from);
+    if (query.date_to) params = params.set('date_to', query.date_to);
+    if (query.page !== undefined) params = params.set('page', String(query.page));
+    if (query.page_size !== undefined) params = params.set('page_size', String(query.page_size));
+    return this.http.get<ServiceLogPage>(`${this.baseUrl}/api/v1/superadmin/logs`, { params });
+  }
+
+  listSuperAdminAuditEvents(
+    query: AuditEventListQuery = {}
+  ): Observable<PaginatedResponse<AuditEvent>> {
+    let params = new HttpParams();
+    if (query.entity_type) params = params.set('entity_type', query.entity_type);
+    if (query.action) params = params.set('action', query.action);
+    if (query.page !== undefined) params = params.set('page', String(query.page));
+    if (query.page_size !== undefined) params = params.set('page_size', String(query.page_size));
+    return this.http.get<PaginatedResponse<AuditEvent>>(
+      `${this.baseUrl}/api/v1/superadmin/audit-events`,
       { params }
     );
   }

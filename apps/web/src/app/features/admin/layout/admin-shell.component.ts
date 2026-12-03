@@ -57,6 +57,7 @@ import { AuthService } from '../../../core/services/auth.service';
               <span
                 class="mt-2 inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-semibold"
                 [ngClass]="{
+                  'bg-amber-600 text-white': currentUser.role === 'super_admin',
                   'bg-terracotta text-white': currentUser.role === 'admin',
                   'bg-emerald-600/90 text-white': currentUser.role === 'operator',
                   'bg-white/20 text-white': currentUser.role === 'viewer'
@@ -93,6 +94,16 @@ import { AuthService } from '../../../core/services/auth.service';
                 class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm text-[#e7ddd1] transition-colors hover:bg-white/10 hover:text-white"
               >
                 <span>Auditoría</span>
+              </a>
+            }
+            @if (auth.isSuperAdmin()) {
+              <a
+                routerLink="/superadmin/logs"
+                (click)="mobileSidebarOpen.set(false)"
+                routerLinkActive="bg-white/15 text-white font-semibold"
+                class="flex items-center gap-3 rounded-xl px-3.5 py-2.5 text-sm text-[#e7ddd1] transition-colors hover:bg-white/10 hover:text-white"
+              >
+                <span>Logs Hermes y MCP</span>
               </a>
             }
           </nav>
@@ -182,6 +193,8 @@ export class AdminShellComponent implements OnInit {
 
   roleLabel(role: string | null): string {
     switch (role) {
+      case 'super_admin':
+        return 'Superadministrador';
       case 'admin':
         return 'Administrador';
       case 'operator':

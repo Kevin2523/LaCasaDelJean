@@ -28,9 +28,18 @@ export class AuthService {
   });
   readonly canWrite = computed<boolean>(() => {
     const r = this.role();
-    return this.isAuthenticated() && (r === 'admin' || r === 'operator');
+    return (
+      this.isAuthenticated() &&
+      (r === 'super_admin' || r === 'admin' || r === 'operator')
+    );
   });
-  readonly isAdmin = computed<boolean>(() => this.isAuthenticated() && this.role() === 'admin');
+  readonly isAdmin = computed<boolean>(() => {
+    const r = this.role();
+    return this.isAuthenticated() && (r === 'super_admin' || r === 'admin');
+  });
+  readonly isSuperAdmin = computed<boolean>(
+    () => this.isAuthenticated() && this.role() === 'super_admin'
+  );
 
   constructor(
     private readonly http: HttpClient,
@@ -54,15 +63,33 @@ export class AuthService {
 
   login(payload: LoginRequest): Observable<LoginResponse> {
     this.sessionExpiredNotice.set(null);
-    return this.http.post<LoginResponse>(`${this.baseUrl}/api/v1/auth/login`, payload).pipe(
-      tap((response) => {
-        this.persistSession({
-          access_token: response.access_token,
-          expires_at: response.expires_at,
-          user: response.user,
-        });
+    return this.http
+      .post<LoginResponse>(`${this.baseUrl}/api/v1/auth/login`, payload, {
+        withCredentials: true,
       })
-    );
+      .pipe(
+        tap((response) => {
+          this.persistSession({
+            access_token: response.access_token,
+            expires_at: response.expires_at,
+            user: response.user,
+          });
+        })
+      );
+  }
+
+  getCsrfToken(): string | null {
+    if (typeof document === 'undefined' || !document.cookie) {
+      return null;
+    }
+    const prefix = 'lcdj_csrf_token=';
+    for (const part of document.cookie.split(';')) {
+      const trimmed = part.trim();
+      if (trimmed.startsWith(prefix)) {
+        return decodeURIComponent(trimmed.slice(prefix.length));
+      }
+    }
+    return null;
   }
 
   verifySession(): Observable<AuthUser | null> {

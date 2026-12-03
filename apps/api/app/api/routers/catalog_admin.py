@@ -176,6 +176,21 @@ def update_product(
     return result
 
 
+@router.delete("/products/{product_id}", response_model=ProductDetail)
+def archive_product(
+    product_id: uuid.UUID,
+    actor: AuthenticatedActor = Depends(require_write_access),
+    request_id: str | None = Depends(get_request_id),
+    db: Session = Depends(get_db),
+) -> ProductDetail:
+    """Soft-delete (archive) a product and its variants to preserve inventory and audit integrity."""
+    result = catalog_service.archive_product(
+        db, product_id, actor_user_id=actor.user_id, request_id=request_id
+    )
+    db.commit()
+    return result
+
+
 @router.post(
     "/products/{product_id}/variants",
     response_model=VariantOut,

@@ -645,6 +645,73 @@ def update_product(
     return get_product_admin(session, product.id)
 
 
+def archive_product(
+    session: Session,
+    product_id: uuid.UUID,
+    *,
+    actor_user_id: uuid.UUID | None = None,
+    request_id: str | None = None,
+) -> ProductDetail:
+    """Soft-delete (archive) a product and its variants while preserving stock and audit history."""
+    product = session.scalar(
+        select(Product)
+        .options(selectinload(Product.variants))
+        .where(Product.id == product_id)
+    )
+    if product is None:
+        raise ResourceNotFoundError(f"Product {product_id} not found.")
+
+    before = {
+        "sku": product.sku,
+        "slug": product.slug,
+        "publication_status": product.publication_status,
+    }
+    now = utcnow()
+    product.publication_status = PublicationStatus.ARCHIVED.value
+    product.updated_at = now
+
+    archived_variants: list[tuple[uuid.UUID, str]] = []
+    for variant in product.variants:
+        if variant.publication_status != PublicationStatus.ARCHIVED.value:
+            prev_status = variant.publication_status
+            variant.publication_status = PublicationStatus.ARCHIVED.value
+            variant.updated_at = now
+            archived_variants.append((variant.id, prev_status))
+
+    session.flush()
+
+    for variant_id, prev_status in archived_variants:
+        _record_audit(
+            session,
+            actor_user_id=actor_user_id,
+            entity_type="variant",
+            entity_id=variant_id,
+            action="archived",
+            before_state={"publication_status": prev_status},
+            after_state={"publication_status": PublicationStatus.ARCHIVED.value},
+            metadata={"soft_delete": True, "product_id": str(product.id)},
+            request_id=request_id,
+        )
+
+    _record_audit(
+        session,
+        actor_user_id=actor_user_id,
+        entity_type="product",
+        entity_id=product.id,
+        action="archived",
+        before_state=before,
+        after_state={
+            "sku": product.sku,
+            "slug": product.slug,
+            "publication_status": product.publication_status,
+        },
+        metadata={"soft_delete": True},
+        request_id=request_id,
+    )
+    session.flush()
+    return get_product_admin(session, product.id)
+
+
 def create_complete_product(
     session: Session,
     payload: CompleteProductCreate,

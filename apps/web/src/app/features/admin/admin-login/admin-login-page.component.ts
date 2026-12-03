@@ -22,7 +22,7 @@ import { AuthService } from '../../../core/services/auth.service';
               La Casa del Jean
             </span>
             <span class="mt-1 text-[11px] font-medium uppercase tracking-[0.18em] text-[#d5c7b7]">
-              Panel Administrativo
+              {{ isSuperAdminPortal ? 'Portal Superadministrador' : 'Panel Administrativo' }}
             </span>
           </a>
 
@@ -137,13 +137,16 @@ export class AdminLoginPageComponent {
   password = '';
   readonly submitting = signal(false);
   readonly errorMessage = signal<string | null>(null);
+  readonly isSuperAdminPortal: boolean;
 
   constructor(
     readonly auth: AuthService,
     private readonly adminApi: AdminApiService,
     private readonly router: Router,
     private readonly route: ActivatedRoute
-  ) {}
+  ) {
+    this.isSuperAdminPortal = Boolean(this.route.snapshot.data['superAdminPortal']);
+  }
 
   onSubmit(): void {
     if (!this.email.trim() || !this.password) {
@@ -160,10 +163,28 @@ export class AdminLoginPageComponent {
         password: this.password,
       })
       .subscribe({
-        next: () => {
+        next: (res) => {
           this.submitting.set(false);
           const returnUrl = this.route.snapshot.queryParamMap.get('returnUrl');
-          const target = returnUrl && returnUrl.startsWith('/admin') ? returnUrl : '/admin/inventario';
+          if (this.isSuperAdminPortal) {
+            if (res.user.role !== 'super_admin') {
+              this.auth.logout().subscribe();
+              this.errorMessage.set(
+                'Esta cuenta no tiene rol Superadministrador. Usa /admin/login para acceso estándar.'
+              );
+              return;
+            }
+            const target =
+              returnUrl && returnUrl.startsWith('/superadmin') ? returnUrl : '/superadmin/logs';
+            void this.router.navigateByUrl(target);
+            return;
+          }
+          const defaultTarget =
+            res.user.role === 'super_admin' ? '/superadmin/logs' : '/admin/inventario';
+          const target =
+            returnUrl && (returnUrl.startsWith('/admin') || returnUrl.startsWith('/superadmin'))
+              ? returnUrl
+              : defaultTarget;
           void this.router.navigateByUrl(target);
         },
         error: (err: unknown) => {
