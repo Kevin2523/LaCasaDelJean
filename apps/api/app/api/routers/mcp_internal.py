@@ -7,7 +7,7 @@ import uuid
 from datetime import datetime
 from typing import Any, Literal
 
-from fastapi import APIRouter, Depends, Header
+from fastapi import APIRouter, Depends, Header, status
 from pydantic import Field
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
@@ -19,7 +19,9 @@ from app.db.base import utcnow
 from app.models.mcp import MCPConsumedNonce, MCPIdempotencyRecord
 from app.schemas.auth import LoginResponse
 from app.schemas.common import ApiModel
+from app.schemas.logs import ServiceLogCreate, ServiceLogOut
 from app.services import auth as auth_service
+from app.services import logs as log_service
 from app.services.errors import ConflictError, ForbiddenError, UnauthorizedError
 
 router = APIRouter(prefix="/api/v1/internal/mcp", tags=["Internal MCP"])
@@ -127,6 +129,19 @@ def exchange_telegram_actor(
         request_id=request_id,
         settings=settings,
     )
+    log_service.record_service_log(
+        db,
+        ServiceLogCreate(
+            source="mcp",
+            level="INFO",
+            event_type="mcp_actor_exchange",
+            message=f"Sesión MCP emitida para operador Telegram {payload.telegram_user_id}.",
+            actor_telegram_id=payload.telegram_user_id,
+            actor_user_id=result.user.id,
+            request_id=request_id,
+            details={"role": result.user.role},
+        ),
+    )
     db.commit()
     return result
 
@@ -225,3 +240,17 @@ def complete_mcp_idempotency(
         record.updated_at = utcnow()
         db.commit()
     return {"ok": True}
+
+
+@router.post("/logs", response_model=ServiceLogOut, status_code=status.HTTP_201_CREATED)
+def ingest_internal_service_log(
+    payload: ServiceLogCreate,
+    _auth: None = Depends(_require_internal_mcp_token),
+    request_id: str | None = Depends(get_request_id),
+    db: Session = Depends(get_db),
+) -> ServiceLogOut:
+    """Ingest a redacted operational log entry from Hermes/MCP bridge."""
+    resolved = payload if payload.request_id else payload.model_copy(update={"request_id": request_id})
+    entry = log_service.record_service_log(db, resolved)
+    db.commit()
+    return ServiceLogOut.model_validate(entry)

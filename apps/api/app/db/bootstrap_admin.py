@@ -21,6 +21,7 @@ from app.models.audit import AuditEvent
 from app.models.auth import Role, User
 
 DEFAULT_ROLES: tuple[tuple[str, str], ...] = (
+    ("super_admin", "Superadministrador de plataforma y observabilidad"),
     ("admin", "Administrador general de la plataforma"),
     ("operator", "Operador de catálogo e inventario"),
     ("viewer", "Consulta de catálogo e inventario"),
@@ -76,14 +77,17 @@ def bootstrap_admin_user(
     password: str,
     full_name: str = "Administrador Principal",
     telegram_user_id: int | None = None,
+    role_name: str = "admin",
 ) -> BootstrapResult:
-    """Create the initial admin user idempotently with a secure scrypt hash."""
+    """Create the initial admin/super_admin user idempotently with a secure scrypt hash."""
     if telegram_user_id is not None and telegram_user_id <= 0:
         raise ValueError("BOOTSTRAP_ADMIN_TELEGRAM_USER_ID must be a positive integer.")
+    if role_name not in {"admin", "super_admin"}:
+        raise ValueError("role_name must be 'admin' or 'super_admin'.")
 
     clean_email, clean_password = validate_bootstrap_credentials(email, password)
     roles = ensure_default_roles(session)
-    admin_role = roles["admin"]
+    admin_role = roles[role_name]
 
     existing = session.scalar(select(User).where(func.lower(User.email) == clean_email))
     if existing is not None:
@@ -133,6 +137,7 @@ def main() -> None:
     email = os.getenv("BOOTSTRAP_ADMIN_EMAIL")
     password = os.getenv("BOOTSTRAP_ADMIN_PASSWORD")
     full_name = os.getenv("BOOTSTRAP_ADMIN_FULL_NAME", "Administrador Principal")
+    role_name = (os.getenv("BOOTSTRAP_ADMIN_ROLE") or "admin").strip()
     raw_telegram_id = (os.getenv("BOOTSTRAP_ADMIN_TELEGRAM_USER_ID") or "").strip()
     telegram_user_id: int | None = None
     if raw_telegram_id:
@@ -150,6 +155,7 @@ def main() -> None:
                 password=password or "",
                 full_name=full_name,
                 telegram_user_id=telegram_user_id,
+                role_name=role_name,
             )
     status_label = "created" if result.created else "already exists"
     print(f"Admin bootstrap ({status_label}): {result.email} [{result.role}]")

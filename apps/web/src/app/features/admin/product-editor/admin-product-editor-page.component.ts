@@ -1,7 +1,7 @@
 import { CommonModule } from '@angular/common';
 import { Component, OnInit, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { ActivatedRoute, RouterLink } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import {
   StockBalance,
   StockDirection,
@@ -32,7 +32,7 @@ type EditorTab = 'general' | 'pricing' | 'variants' | 'images';
       <!-- Breadcrumb & Header -->
       <div class="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <a routerLink="/admin/inventario" class="text-xs font-semibold text-terracotta hover:underline">
+          <a [routerLink]="[basePrefix(), 'inventario']" class="text-xs font-semibold text-terracotta hover:underline">
             ← Volver al inventario
           </a>
           @if (product(); as prod) {
@@ -199,7 +199,18 @@ type EditorTab = 'general' | 'pricing' | 'variants' | 'images';
               </div>
 
               @if (auth.canWrite()) {
-                <div class="flex justify-end sm:col-span-2">
+                <div class="flex flex-wrap items-center justify-between gap-3 sm:col-span-2">
+                  @if (prod.publication_status !== 'archived') {
+                    <button
+                      type="button"
+                      (click)="requestArchiveConfirm(prod)"
+                      class="rounded-xl border border-red-300 bg-red-50 px-4 py-2.5 text-sm font-semibold text-red-800 hover:bg-red-100"
+                    >
+                      Archivar producto (soft delete)
+                    </button>
+                  } @else {
+                    <span class="text-xs font-medium text-ink-muted">Producto archivado</span>
+                  }
                   <button
                     type="submit"
                     [disabled]="prodForm.invalid"
@@ -695,8 +706,13 @@ export class AdminProductEditorPageComponent implements OnInit {
   constructor(
     readonly auth: AuthService,
     private readonly adminApi: AdminApiService,
-    private readonly route: ActivatedRoute
+    private readonly route: ActivatedRoute,
+    private readonly router: Router
   ) {}
+
+  basePrefix(): string {
+    return this.router.url.startsWith('/superadmin') ? '/superadmin' : '/admin';
+  }
 
   ngOnInit(): void {
     this.productId = this.route.snapshot.paramMap.get('id') ?? '';
@@ -776,6 +792,38 @@ export class AdminProductEditorPageComponent implements OnInit {
             this.errorMessage.set(this.adminApi.extractErrorMessage(err));
           },
         });
+    };
+    this.confirmOpen.set(true);
+  }
+
+  requestArchiveConfirm(prod: ProductDetail): void {
+    this.confirmTitle.set('Confirmar archivo (eliminación segura)');
+    this.confirmMessage.set(
+      `¿Deseas archivar "${prod.name}"? Se ocultará del catálogo público y se archivarán sus variantes, preservando historial de stock y auditoría.`
+    );
+    this.confirmDetails.set([
+      `SKU: ${prod.sku}`,
+      `Estado actual: ${this.statusLabel(prod.publication_status)}`,
+      'Acción: Soft delete (reversible, sin pérdida de auditoría)',
+    ]);
+    this.confirmLabel.set('Sí, archivar producto');
+    this.confirmTone.set('danger');
+    this.pendingAction = () => {
+      this.confirmBusy.set(true);
+      this.adminApi.archiveProduct(this.productId).subscribe({
+        next: (updated) => {
+          this.product.set(updated);
+          this.productForm.publication_status = updated.publication_status;
+          this.confirmBusy.set(false);
+          this.closeConfirm();
+          this.feedbackMessage.set(`Producto "${updated.name}" archivado correctamente.`);
+        },
+        error: (err: unknown) => {
+          this.confirmBusy.set(false);
+          this.closeConfirm();
+          this.errorMessage.set(this.adminApi.extractErrorMessage(err));
+        },
+      });
     };
     this.confirmOpen.set(true);
   }

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hmac
 import uuid
 from collections.abc import Callable, Generator
 from dataclasses import dataclass
@@ -13,9 +14,12 @@ from app.core.config import Settings, get_settings
 from app.services import auth as auth_service
 from app.services.errors import ForbiddenError, UnauthorizedError
 
-READ_ROLES = frozenset({"admin", "operator", "viewer"})
-WRITE_ROLES = frozenset({"admin", "operator"})
-ADMIN_ROLES = frozenset({"admin"})
+READ_ROLES = frozenset({"super_admin", "admin", "operator", "viewer"})
+WRITE_ROLES = frozenset({"super_admin", "admin", "operator"})
+ADMIN_ROLES = frozenset({"super_admin", "admin"})
+SUPER_ADMIN_ROLES = frozenset({"super_admin"})
+
+_UNSAFE_HTTP_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -49,14 +53,24 @@ def get_db(request: Request) -> Generator[Session, None, None]:
             raise
 
 
-def _extract_bearer_token(request: Request) -> str:
+def _extract_access_token(request: Request, settings: Settings) -> str:
     header = request.headers.get("Authorization")
-    if not header:
-        raise UnauthorizedError("Se requiere token de autenticación Bearer.")
-    scheme, _, token = header.partition(" ")
-    if scheme.lower() != "bearer" or not token.strip():
-        raise UnauthorizedError("Formato de cabecera Authorization inválido.")
-    return token.strip()
+    if header:
+        scheme, _, token = header.partition(" ")
+        if scheme.lower() != "bearer" or not token.strip():
+            raise UnauthorizedError("Formato de cabecera Authorization inválido.")
+        return token.strip()
+
+    cookie_token = request.cookies.get(settings.session_cookie_name)
+    if cookie_token and cookie_token.strip():
+        if request.method.upper() in _UNSAFE_HTTP_METHODS:
+            csrf_cookie = (request.cookies.get(settings.csrf_cookie_name) or "").strip()
+            csrf_header = (request.headers.get(settings.csrf_header_name) or "").strip()
+            if not csrf_cookie or not csrf_header or not hmac.compare_digest(csrf_cookie, csrf_header):
+                raise ForbiddenError("Token CSRF inválido o faltante.")
+        return cookie_token.strip()
+
+    raise UnauthorizedError("Se requiere autenticación Bearer o sesión activa.")
 
 
 def get_current_active_user(
@@ -64,8 +78,8 @@ def get_current_active_user(
     db: Session = Depends(get_db),
     settings: Settings = Depends(get_app_settings),
 ) -> AuthenticatedActor:
-    """Validate Bearer JWT + active DB session and return AuthenticatedActor."""
-    token = _extract_bearer_token(request)
+    """Validate Bearer JWT or HttpOnly session cookie + active DB session and return AuthenticatedActor."""
+    token = _extract_access_token(request, settings)
     auth_session, user = auth_service.resolve_session_and_user(db, token, settings=settings)
     return AuthenticatedActor(
         user_id=user.id,
@@ -122,6 +136,18 @@ def require_admin_access(
         raise ForbiddenError(
             "Se requiere rol de administrador para esta operación.",
             details={"required_roles": sorted(ADMIN_ROLES), "actual_role": actor.role},
+        )
+    return actor
+
+
+def require_super_admin_access(
+    actor: AuthenticatedActor = Depends(get_current_active_user),
+) -> AuthenticatedActor:
+    """Enforce server-side super_admin-only access (platform logs & superadmin panel)."""
+    if actor.role not in SUPER_ADMIN_ROLES:
+        raise ForbiddenError(
+            "Se requiere rol de superadministrador para esta operación.",
+            details={"required_roles": sorted(SUPER_ADMIN_ROLES), "actual_role": actor.role},
         )
     return actor
 

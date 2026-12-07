@@ -53,7 +53,32 @@ describe('AuthService', () => {
     expect(service.isAuthenticated()).toBeTrue();
     expect(service.canWrite()).toBeTrue();
     expect(service.isAdmin()).toBeTrue();
+    expect(service.isSuperAdmin()).toBeFalse();
     expect(service.getAccessToken()).toBe('jwt-token-1');
+  });
+
+  it('recognizes super_admin permissions separately from operator and admin', () => {
+    const future = new Date(Date.now() + 3600_000).toISOString();
+    service.login({ email: 'super@lcdj.test', password: 'secret' }).subscribe();
+
+    httpMock.expectOne('/api/v1/auth/login').flush({
+      access_token: 'jwt-super-1',
+      token_type: 'bearer',
+      expires_at: future,
+      user: {
+        id: 'u-super',
+        email: 'super@lcdj.test',
+        full_name: 'Super Admin',
+        role: 'super_admin',
+        is_active: true,
+        last_login_at: null,
+      },
+    });
+
+    expect(service.isAuthenticated()).toBeTrue();
+    expect(service.canWrite()).toBeTrue();
+    expect(service.isAdmin()).toBeTrue();
+    expect(service.isSuperAdmin()).toBeTrue();
   });
 
   it('marks viewer as read-only (canWrite=false, isAdmin=false)', () => {

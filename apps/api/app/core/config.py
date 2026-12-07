@@ -24,6 +24,11 @@ class Settings(BaseSettings):
     access_token_ttl_minutes: int = 60
     hermes_mcp_shared_secret: str = ""
     mcp_session_ttl_minutes: int = 5
+    session_cookie_name: str = "lcdj_session"
+    csrf_cookie_name: str = "lcdj_csrf_token"
+    csrf_header_name: str = "X-CSRF-Token"
+    cookie_secure: bool | None = None
+    service_log_retention_days: int = 30
 
     @property
     def cors_origins_list(self) -> list[str]:

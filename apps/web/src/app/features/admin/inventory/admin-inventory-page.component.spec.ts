@@ -1,5 +1,5 @@
 import { provideHttpClient } from '@angular/common/http';
-import { provideHttpClientTesting } from '@angular/common/http/testing';
+import { HttpTestingController, provideHttpClientTesting } from '@angular/common/http/testing';
 import { TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { API_BASE_URL } from '../../../core/config/api-config';
@@ -73,5 +73,27 @@ describe('AdminInventoryPageComponent image fallback', () => {
     img.src = 'http://localhost/already-handled.jpg';
     component.onImageError({ target: img } as unknown as Event, sampleProduct);
     expect(img.src).toBe('http://localhost/already-handled.jpg');
+  });
+
+  it('opens confirmation dialog and archives product via DELETE endpoint', () => {
+    const httpMock = TestBed.inject(HttpTestingController);
+
+    component.requestArchiveProduct(sampleProduct);
+    expect(component.confirmOpen()).toBeTrue();
+    expect(component.confirmTitle()).toContain('archivo');
+
+    component.executePendingConfirm();
+
+    const delReq = httpMock.expectOne('/api/v1/admin/products/prod-1');
+    expect(delReq.request.method).toBe('DELETE');
+    delReq.flush({ ...sampleProduct, publication_status: 'archived', variants: [], images: [], category: { id: 'cat-1', name: 'Jeans', slug: 'jeans', description: null, parent_id: null, display_order: 1, is_active: true, created_at: '2026-11-27T00:00:00Z', updated_at: '2026-11-27T00:00:00Z' } });
+
+    // After archiving, loadProducts() refreshes the list
+    const listReq = httpMock.expectOne((req) => req.url === '/api/v1/admin/products');
+    listReq.flush({ items: [], total: 0, page: 1, page_size: 12, total_pages: 0 });
+
+    expect(component.confirmOpen()).toBeFalse();
+    expect(component.feedbackMessage()).toContain('archivado');
+    httpMock.verify();
   });
 });
