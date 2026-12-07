@@ -100,6 +100,11 @@ _PROPOSE_STATUS_RE = re.compile(
     re.IGNORECASE,
 )
 
+_ACTIVATE_SUPERADMIN_RE = re.compile(
+    r"^\s*ACTIVAR\s+SUPERADMIN(?:\s+([^\s]+))?\s*$",
+    re.IGNORECASE,
+)
+
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     "search_products": {
         "name": "search_products",
@@ -470,6 +475,50 @@ def build_hooks_and_handlers(
 
         match = _CONFIRM_CANCEL_RE.match(raw_text)
         if not match:
+            act_match = _ACTIVATE_SUPERADMIN_RE.match(raw_text)
+            if act_match:
+                try:
+                    src = source if isinstance(source, dict) else {}
+                    raw_user_id = src.get("user_id") if src.get("user_id") is not None else src.get("sender_id")
+                    cfg = _cfg()
+                    try:
+                        uid = parse_verified_telegram_sender(platform=platform, sender_id=raw_user_id)
+                        if not cfg.allowed_telegram_users or uid not in cfg.allowed_telegram_users:
+                            raise BridgeSecurityError(
+                                "USER_NOT_ALLOWED",
+                                f"El usuario de Telegram {uid} no está autorizado en TELEGRAM_ALLOWED_USERS.",
+                            )
+                        _validate_dm_source(src, uid)
+                    except BridgeSecurityError as exc:
+                        return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
+
+                    client = TrustedMCPBridgeClient(
+                        cfg,
+                        sync_transport=transport,
+                        approval_store=approvals,
+                    )
+                    outcome = client.request_superadmin_activation_sync(telegram_user_id=uid)
+                    if not outcome.get("ok"):
+                        err = outcome.get("error") or {}
+                        return {
+                            "action": "handled",
+                            "reply": f"⛔ [{err.get('code', 'ACTIVATION_ERROR')}] {err.get('message', 'No se pudo emitir el enlace de activación.')}",
+                        }
+                    res = outcome.get("result") or {}
+                    return {
+                        "action": "handled",
+                        "reply": (
+                            f"🔐 Enlace de activación Superadmin (1 solo uso, expira {res.get('expires_at', 'en 15 min')}):\n"
+                            f"{res.get('activation_url', '')}\n\n"
+                            f"Cuenta: {res.get('email', '')}\n"
+                            "Abre el enlace en tu navegador para definir tu contraseña e iniciar sesión en /superadmin/login."
+                        ),
+                    }
+                except Exception as exc:  # pragma: no cover - defensive fail-closed guard
+                    return {
+                        "action": "handled",
+                        "reply": f"⛔ [ACTIVATION_INTERNAL_ERROR] Error al procesar activación: {exc}",
+                    }
             if _BARE_CONFIRM_CANCEL_RE.match(raw_text):
                 return {
                     "action": "handled",

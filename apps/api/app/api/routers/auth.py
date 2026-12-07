@@ -15,7 +15,13 @@ from app.api.dependencies import (
     get_request_id,
 )
 from app.core.config import Settings
-from app.schemas.auth import AuthUserOut, LoginRequest, LoginResponse
+from app.schemas.auth import (
+    AuthUserOut,
+    LoginRequest,
+    LoginResponse,
+    SuperAdminActivationConsumeRequest,
+    SuperAdminActivationConsumeResponse,
+)
 from app.services import auth as auth_service
 from app.services.errors import UnauthorizedError
 
@@ -123,3 +129,26 @@ def me(
     if actor.user_id is None:
         raise UnauthorizedError("Usuario no autenticado.")
     return auth_service.get_user_profile(db, actor.user_id)
+
+
+@router.post("/superadmin/activate", response_model=SuperAdminActivationConsumeResponse)
+def activate_superadmin_owner(
+    payload: SuperAdminActivationConsumeRequest,
+    request: Request,
+    request_id: str | None = Depends(get_request_id),
+    settings: Settings = Depends(get_app_settings),
+    db: Session = Depends(get_db),
+) -> SuperAdminActivationConsumeResponse:
+    """Activate the super_admin owner account using a Telegram-DM-issued one-time token."""
+    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    ip_address = forwarded_for or (request.client.host if request.client else None)
+    result = auth_service.consume_superadmin_activation(
+        db,
+        token=payload.token,
+        password=payload.password,
+        ip_address=ip_address,
+        request_id=request_id,
+        settings=settings,
+    )
+    db.commit()
+    return result
