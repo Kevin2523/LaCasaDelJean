@@ -105,6 +105,15 @@ export const routes: Routes = [
     title: 'Acceso Superadministrador — La Casa del Jean',
   },
   {
+    path: 'superadmin/activar',
+    canActivate: [adminGuestGuard],
+    loadComponent: () =>
+      import('./features/admin/superadmin-activate/superadmin-activate-page.component').then(
+        (m) => m.SuperAdminActivatePageComponent
+      ),
+    title: 'Activar Superadministrador — La Casa del Jean',
+  },
+  {
     path: 'superadmin',
     canActivate: [adminAuthGuard, adminRoleGuard(['super_admin'])],
     loadComponent: () =>

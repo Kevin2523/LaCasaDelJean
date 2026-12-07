@@ -743,3 +743,63 @@ def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_p
     assert "jean-azul-nativo-" in parsed["preview"]
     assert "img_native_test.jpg" in parsed["preview"]
 
+
+def test_post_gateway_admission_activar_superadmin_dm_and_fail_closed() -> None:
+    captured: list[dict[str, Any]] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        captured.append(
+            {
+                "url": str(request.url),
+                "auth": request.headers.get("Authorization"),
+                "actor": request.headers.get("X-Actor-Assertion"),
+            }
+        )
+        return httpx.Response(
+            201,
+            json={
+                "activation_url": "https://lacasadeljean.mena.date/superadmin/activar?token=abc123tokenvalue",
+                "expires_at": "2026-12-07T23:45:00Z",
+                "email": "kjmg2325@gmail.com",
+            },
+        )
+
+    transport = httpx.MockTransport(handler)
+    post_gw, _, _, _, _ = build_hooks_and_handlers(config=_make_config(), transport=transport)
+
+    # Unauthorized Telegram user fails closed
+    denied = post_gw(
+        session_key="telegram:dm:999999999",
+        platform="telegram",
+        source={"user_id": 999999999, "chat_type": "private", "chat_id": 999999999},
+        text="ACTIVAR SUPERADMIN",
+    )
+    assert denied is not None and denied["action"] == "handled"
+    assert "USER_NOT_ALLOWED" in denied["reply"]
+    assert len(captured) == 0
+
+    # Group chat fails closed
+    group_denied = post_gw(
+        session_key="telegram:group:-100123",
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "group", "chat_id": -100123},
+        text="ACTIVAR SUPERADMIN",
+    )
+    assert group_denied is not None and group_denied["action"] == "handled"
+    assert "GROUP_CHAT_NOT_ALLOWED" in group_denied["reply"]
+    assert len(captured) == 0
+
+    # Allowed DM user receives one-time activation link outside LLM
+    ok = post_gw(
+        session_key=f"telegram:dm:{ALLOWED_USER_A}",
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_type": "private", "chat_id": ALLOWED_USER_A},
+        text="ACTIVAR SUPERADMIN",
+    )
+    assert ok is not None and ok["action"] == "handled"
+    assert "https://lacasadeljean.mena.date/superadmin/activar?token=abc123tokenvalue" in ok["reply"]
+    assert "kjmg2325@gmail.com" in ok["reply"]
+    assert len(captured) == 1
+    assert captured[0]["url"].endswith("/internal/superadmin-activation/request")
+    assert captured[0]["actor"] is not None
+

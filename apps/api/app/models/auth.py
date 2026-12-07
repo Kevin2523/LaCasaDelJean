@@ -87,3 +87,20 @@ class AuthSession(Base):
     )
 
     user: Mapped[User] = relationship("User", back_populates="sessions")
+
+
+class SuperAdminActivationToken(Base):
+    """One-time, expiring activation token for Telegram-verified super_admin onboarding."""
+
+    __tablename__ = "superadmin_activation_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
+    email: Mapped[str] = mapped_column(String(255), nullable=False, index=True)
+    telegram_user_id: Mapped[int] = mapped_column(BigInteger, nullable=False, index=True)
+    token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
+    consumed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), nullable=False, default=utcnow, server_default=text("now()"), index=True
+    )
+    request_id: Mapped[str | None] = mapped_column(String(128), nullable=True)

@@ -29,6 +29,14 @@ class Settings(BaseSettings):
     csrf_header_name: str = "X-CSRF-Token"
     cookie_secure: bool | None = None
     service_log_retention_days: int = 30
+    superadmin_owner_telegram_id: int = 5934098780
+    superadmin_owner_email: str = "kjmg2325@gmail.com"
+    public_web_base_url: str = "https://lacasadeljean.mena.date"
+    activation_token_ttl_minutes: int = 15
+    activation_request_cooldown_seconds: int = 60
+    activation_request_max_per_hour: int = 5
+    activation_consume_max_attempts_per_window: int = 10
+    activation_consume_window_seconds: int = 900
 
     @property
     def cors_origins_list(self) -> list[str]:

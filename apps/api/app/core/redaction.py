@@ -35,6 +35,7 @@ _DATA_URI_RE = re.compile(r"(?i)data:image/[a-z0-9.+-]+;base64,[A-Za-z0-9+/=\s]+
 _TG_BOT_TOKEN_RE = re.compile(r"\b\d{8,12}:[A-Za-z0-9_-]{30,}\b")
 _API_KEY_RE = re.compile(r"\b(?:sk|pk|rk)-[A-Za-z0-9_-]{16,}\b")
 _URL_CREDS_RE = re.compile(r"(://)([^:/@\s]+):([^/@\s]+)@")
+_URL_TOKEN_PARAM_RE = re.compile(r"(?i)([?&](?:token|activation_token)=)[^&\s]+")
 _LONG_B64_RE = re.compile(r"\b[A-Za-z0-9+/]{120,}={0,2}\b")
 
 
@@ -54,6 +55,7 @@ def redact_text(value: str) -> str:
     masked = _TG_BOT_TOKEN_RE.sub("[REDACTED_BOT_TOKEN]", masked)
     masked = _API_KEY_RE.sub("[REDACTED_API_KEY]", masked)
     masked = _URL_CREDS_RE.sub(r"\1[REDACTED]:[REDACTED]@", masked)
+    masked = _URL_TOKEN_PARAM_RE.sub(r"\1[REDACTED]", masked)
     masked = _LONG_B64_RE.sub("[REDACTED_BASE64]", masked)
     return masked
 

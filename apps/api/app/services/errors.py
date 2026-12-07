@@ -50,3 +50,10 @@ class ForbiddenError(DomainError):
 
     code = "FORBIDDEN"
     status_code = 403
+
+
+class RateLimitError(DomainError):
+    """Raised when an actor or client exceeds the allowed request rate."""
+
+    code = "RATE_LIMITED"
+    status_code = 429

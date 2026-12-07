@@ -78,6 +78,16 @@ export class AuthService {
       );
   }
 
+  activateSuperAdmin(
+    token: string,
+    password: string
+  ): Observable<{ ok: boolean; email: string; role: string }> {
+    return this.http.post<{ ok: boolean; email: string; role: string }>(
+      `${this.baseUrl}/api/v1/auth/superadmin/activate`,
+      { token, password }
+    );
+  }
+
   getCsrfToken(): string | null {
     if (typeof document === 'undefined' || !document.cookie) {
       return null;
