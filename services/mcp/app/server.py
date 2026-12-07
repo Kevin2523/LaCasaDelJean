@@ -729,6 +729,31 @@ def create_mcp_app(
     async def health(_request: Request) -> Response:
         return JSONResponse({"status": "ok"})
 
+    async def request_superadmin_activation_endpoint(request: Request) -> Response:
+        req_id = _current_request_id.get() or request.headers.get("X-Request-ID")
+        try:
+            actor = verify_actor_assertion(
+                request.headers.get("X-Actor-Assertion"),
+                cfg.mcp_actor_assertion_secret,
+            )
+            data = await api_client.request_superadmin_activation(
+                actor.telegram_user_id,
+                actor_jti=actor.jti,
+                actor_expires_at=actor.expires_at.isoformat(),
+                request_id=req_id,
+            )
+            return JSONResponse(data, status_code=201)
+        except SecurityError as exc:
+            return JSONResponse(
+                _format_error(exc.code, exc.message),
+                status_code=exc.status_code,
+            )
+        except FastAPIError as exc:
+            return JSONResponse(
+                _format_error(exc.code, exc.message, exc.details),
+                status_code=exc.status_code,
+            )
+
     mcp_http_app = mcp.streamable_http_app()
 
     class MCPAuthMiddleware(BaseHTTPMiddleware):
@@ -784,6 +809,11 @@ def create_mcp_app(
     app = Starlette(
         routes=[
             Route("/health", health, methods=["GET"]),
+            Route(
+                "/internal/superadmin-activation/request",
+                request_superadmin_activation_endpoint,
+                methods=["POST"],
+            ),
             Mount("/", app=mcp_http_app),
         ],
         lifespan=lifespan,

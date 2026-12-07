@@ -38,6 +38,21 @@ class LoginResponse(BaseModel):
     user: AuthUserOut
 
 
+class SuperAdminActivationConsumeRequest(BaseModel):
+    """One-time token + owner-chosen password for super_admin activation."""
+
+    token: str = Field(..., min_length=16, max_length=256)
+    password: str = Field(..., min_length=12, max_length=256)
+
+
+class SuperAdminActivationConsumeResponse(BaseModel):
+    """Result of successful one-time super_admin activation."""
+
+    ok: bool = True
+    email: str
+    role: str
+
+
 class AuditEventOut(BaseModel):
     """Serialized immutable audit event for admin inspection."""
 

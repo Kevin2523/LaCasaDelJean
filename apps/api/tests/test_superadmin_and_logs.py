@@ -356,3 +356,167 @@ def test_mcp_actor_exchange_automatically_populates_service_logs(
     assert data["total"] >= 1
     assert data["items"][0]["request_id"] == "req-ex-1"
     assert data["items"][0]["actor_telegram_id"] == 5934098780
+
+
+def test_owner_superadmin_activation_flow_ttl_replay_rate_limit_and_rbac(
+    migrated_db: Engine, db_session: Session
+) -> None:
+    from datetime import datetime, timedelta, timezone
+    from urllib.parse import parse_qs, urlparse
+    from app.core.redaction import redact_text
+    from app.models.auth import SuperAdminActivationToken
+    from app.services.auth import reset_activation_rate_limiter
+
+    reset_activation_rate_limiter()
+    roles = ensure_default_roles(db_session)
+    # Create an unrelated admin@lacasadeljean.com to verify it is NOT promoted
+    placeholder_admin = User(
+        role_id=roles["admin"].id,
+        email="admin@lacasadeljean.com",
+        full_name="Placeholder Admin",
+        password_hash=hash_password("OtherStrongPass#2026!"),
+        is_active=True,
+    )
+    db_session.add(placeholder_admin)
+    db_session.commit()
+
+    client = _make_client(migrated_db)
+
+    # 1. Non-owner Telegram ID is rejected (403)
+    non_owner_resp = client.post(
+        "/api/v1/internal/mcp/superadmin-activation/request",
+        headers={"X-Internal-MCP-Token": TEST_MCP_SECRET},
+        json={
+            "telegram_user_id": 999999999,
+            "actor_jti": f"jti-{uuid.uuid4().hex}",
+            "actor_expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+        },
+    )
+    assert non_owner_resp.status_code == 403
+
+    # 2. Owner Telegram ID (5934098780) receives a one-time activation URL
+    jti_once = f"jti-{uuid.uuid4().hex}"
+    req_payload = {
+        "telegram_user_id": 5934098780,
+        "actor_jti": jti_once,
+        "actor_expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+    }
+    issue_resp = client.post(
+        "/api/v1/internal/mcp/superadmin-activation/request",
+        headers={"X-Internal-MCP-Token": TEST_MCP_SECRET, "X-Request-ID": "req-act-1"},
+        json=req_payload,
+    )
+    assert issue_resp.status_code == 201, issue_resp.text
+    issued = issue_resp.json()
+    assert issued["email"] == "kjmg2325@gmail.com"
+    assert "/superadmin/activar?token=" in issued["activation_url"]
+    assert "[REDACTED]" in redact_text(issued["activation_url"])
+
+    # 3. Replay of same actor_jti is rejected (401)
+    replay_jti_resp = client.post(
+        "/api/v1/internal/mcp/superadmin-activation/request",
+        headers={"X-Internal-MCP-Token": TEST_MCP_SECRET},
+        json=req_payload,
+    )
+    assert replay_jti_resp.status_code == 401
+
+    # 4. Cooldown rate limit rejects immediate second request (429)
+    cooldown_resp = client.post(
+        "/api/v1/internal/mcp/superadmin-activation/request",
+        headers={"X-Internal-MCP-Token": TEST_MCP_SECRET},
+        json={
+            "telegram_user_id": 5934098780,
+            "actor_jti": f"jti-{uuid.uuid4().hex}",
+            "actor_expires_at": (datetime.now(timezone.utc) + timedelta(minutes=2)).isoformat(),
+        },
+    )
+    assert cooldown_resp.status_code == 429
+
+    raw_token = parse_qs(urlparse(issued["activation_url"]).query)["token"][0]
+
+    # 5. Weak password rejected (422)
+    weak_resp = client.post(
+        "/api/v1/auth/superadmin/activate",
+        json={"token": raw_token, "password": "short"},
+    )
+    assert weak_resp.status_code == 422
+
+    # 6. Owner sets password and activates kjmg2325@gmail.com as super_admin
+    owner_password = "OwnerRealSecret#2026!"
+    act_resp = client.post(
+        "/api/v1/auth/superadmin/activate",
+        json={"token": raw_token, "password": owner_password},
+    )
+    assert act_resp.status_code == 200, act_resp.text
+    assert act_resp.json() == {"ok": True, "email": "kjmg2325@gmail.com", "role": "super_admin"}
+
+    # 7. Token replay is rejected (401)
+    replay_tok_resp = client.post(
+        "/api/v1/auth/superadmin/activate",
+        json={"token": raw_token, "password": owner_password},
+    )
+    assert replay_tok_resp.status_code == 401
+
+    # 8. Expired token is rejected (401)
+    expired_raw = "expired_token_value_1234567890"
+    import hashlib
+    db_session.add(
+        SuperAdminActivationToken(
+            email="kjmg2325@gmail.com",
+            telegram_user_id=5934098780,
+            token_hash=hashlib.sha256(expired_raw.encode("utf-8")).hexdigest(),
+            expires_at=datetime.now(timezone.utc) - timedelta(minutes=1),
+            created_at=datetime.now(timezone.utc) - timedelta(minutes=16),
+        )
+    )
+    db_session.commit()
+    exp_resp = client.post(
+        "/api/v1/auth/superadmin/activate",
+        json={"token": expired_raw, "password": owner_password},
+    )
+    assert exp_resp.status_code == 401
+
+    # 9. Placeholder admin@lacasadeljean.com remains 'admin' and cannot access /superadmin/*
+    placeholder_token = _login_bearer(client, "admin@lacasadeljean.com", "OtherStrongPass#2026!")
+    assert (
+        client.get(
+            "/api/v1/superadmin/overview",
+            headers={"Authorization": f"Bearer {placeholder_token}"},
+        ).status_code
+        == 403
+    )
+
+    # 10. Owner kjmg2325@gmail.com logs in with cookie/CSRF and accesses /superadmin/*
+    https_client = _make_client(migrated_db, base_url="https://testserver")
+    login_resp = https_client.post(
+        "/api/v1/auth/login",
+        json={"email": "kjmg2325@gmail.com", "password": owner_password},
+    )
+    assert login_resp.status_code == 200, login_resp.text
+    assert login_resp.json()["user"]["role"] == "super_admin"
+    assert https_client.get("/api/v1/superadmin/overview").status_code == 200
+    logs_res = https_client.get("/api/v1/superadmin/logs")
+    assert logs_res.status_code == 200
+    # Raw token must NEVER appear in service_logs
+    assert raw_token not in logs_res.text
+    # Cookie-based unsafe method requires X-CSRF-Token
+    assert https_client.post("/api/v1/auth/logout").status_code == 403
+    csrf_token = https_client.cookies.get("lcdj_csrf_token")
+    assert csrf_token
+    assert (
+        https_client.post("/api/v1/auth/logout", headers={"X-CSRF-Token": csrf_token}).status_code
+        == 204
+    )
+
+    # 11. Consume rate limit triggers 429 after max attempts
+    reset_activation_rate_limiter()
+    for _ in range(10):
+        client.post(
+            "/api/v1/auth/superadmin/activate",
+            json={"token": "invalid_token_1234567890", "password": owner_password},
+        )
+    rate_resp = client.post(
+        "/api/v1/auth/superadmin/activate",
+        json={"token": "invalid_token_1234567890", "password": owner_password},
+    )
+    assert rate_resp.status_code == 429

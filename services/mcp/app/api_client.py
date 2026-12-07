@@ -86,6 +86,31 @@ class FastAPIClient:
             raise self._parse_error(resp)
         return resp.json()
 
+    async def request_superadmin_activation(
+        self,
+        telegram_user_id: int,
+        *,
+        actor_jti: str,
+        actor_expires_at: str,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"X-Internal-MCP-Token": self._settings.hermes_mcp_shared_secret}
+        if request_id:
+            headers["X-Request-ID"] = request_id
+        async with self._client() as client:
+            resp = await client.post(
+                "/api/v1/internal/mcp/superadmin-activation/request",
+                json={
+                    "telegram_user_id": telegram_user_id,
+                    "actor_jti": actor_jti,
+                    "actor_expires_at": actor_expires_at,
+                },
+                headers=headers,
+            )
+        if resp.status_code != 201:
+            raise self._parse_error(resp)
+        return resp.json()
+
     async def consume_approval_nonce(
         self,
         *,
@@ -135,6 +160,31 @@ class FastAPIClient:
                 headers=headers,
             )
         if resp.status_code != 200:
+            raise self._parse_error(resp)
+        return resp.json()
+
+    async def request_superadmin_activation(
+        self,
+        telegram_user_id: int,
+        *,
+        actor_jti: str,
+        actor_expires_at: str,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        headers = {"X-Internal-MCP-Token": self._settings.hermes_mcp_shared_secret}
+        if request_id:
+            headers["X-Request-ID"] = request_id
+        async with self._client() as client:
+            resp = await client.post(
+                "/api/v1/internal/mcp/superadmin-activation/request",
+                json={
+                    "telegram_user_id": telegram_user_id,
+                    "actor_jti": actor_jti,
+                    "actor_expires_at": actor_expires_at,
+                },
+                headers=headers,
+            )
+        if resp.status_code != 201:
             raise self._parse_error(resp)
         return resp.json()
 

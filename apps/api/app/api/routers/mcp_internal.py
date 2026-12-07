@@ -35,6 +35,14 @@ class TelegramExchangeRequest(ApiModel):
     actor_expires_at: datetime
 
 
+class SuperAdminActivationIssueResponse(ApiModel):
+    """Issued one-time activation link for the Telegram-verified owner."""
+
+    activation_url: str
+    expires_at: datetime
+    email: str
+
+
 class NonceConsumeRequest(ApiModel):
     """Atomically consume a one-use JTI in PostgreSQL."""
 
@@ -254,3 +262,39 @@ def ingest_internal_service_log(
     entry = log_service.record_service_log(db, resolved)
     db.commit()
     return ServiceLogOut.model_validate(entry)
+
+
+@router.post(
+    "/superadmin-activation/request",
+    response_model=SuperAdminActivationIssueResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def request_superadmin_activation_link(
+    payload: TelegramExchangeRequest,
+    _auth: None = Depends(_require_internal_mcp_token),
+    request_id: str | None = Depends(get_request_id),
+    settings: Settings = Depends(get_app_settings),
+    db: Session = Depends(get_db),
+) -> SuperAdminActivationIssueResponse:
+    """Issue a one-time super_admin activation link strictly for the verified Telegram owner."""
+    if not _consume_nonce_atomic(
+        db,
+        scope="actor",
+        jti=payload.actor_jti,
+        telegram_user_id=payload.telegram_user_id,
+        expires_at=payload.actor_expires_at,
+    ):
+        raise UnauthorizedError("Aserción de actor ya utilizada (replay denegado).")
+
+    activation_url, expires_at, email = auth_service.request_superadmin_activation(
+        db,
+        telegram_user_id=payload.telegram_user_id,
+        request_id=request_id,
+        settings=settings,
+    )
+    db.commit()
+    return SuperAdminActivationIssueResponse(
+        activation_url=activation_url,
+        expires_at=expires_at,
+        email=email,
+    )

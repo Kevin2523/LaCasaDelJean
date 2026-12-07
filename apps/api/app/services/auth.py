@@ -2,21 +2,39 @@
 
 from __future__ import annotations
 
+import hashlib
+import secrets
+import threading
+import time
 import uuid
-from datetime import timedelta
+from collections import defaultdict, deque
+from datetime import datetime, timedelta
 
 import jwt
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.config import Settings, get_settings
-from app.core.security import create_access_token, decode_access_token, verify_password
+from app.core.security import create_access_token, decode_access_token, hash_password, verify_password
 from app.db.base import utcnow
+from app.db.bootstrap_admin import ensure_default_roles, validate_bootstrap_credentials
 from app.models.audit import AuditEvent
-from app.models.auth import AuthSession, User
-from app.schemas.auth import AuditEventOut, AuthUserOut, LoginResponse
+from app.models.auth import AuthSession, SuperAdminActivationToken, User
+from app.schemas.auth import (
+    AuditEventOut,
+    AuthUserOut,
+    LoginResponse,
+    SuperAdminActivationConsumeResponse,
+)
 from app.schemas.common import PaginatedResponse
-from app.services.errors import ForbiddenError, UnauthorizedError
+from app.schemas.logs import ServiceLogCreate
+from app.services import logs as log_service
+from app.services.errors import (
+    DomainValidationError,
+    ForbiddenError,
+    RateLimitError,
+    UnauthorizedError,
+)
 
 _INSECURE_SECRET_PREFIXES = ("CHANGE_ME", "dev-only")
 
@@ -323,4 +341,284 @@ def list_audit_events(
         page=page,
         page_size=page_size,
         total_pages=total_pages,
+    )
+
+
+_CONSUME_RATE_LOCK = threading.Lock()
+_CONSUME_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
+
+
+def reset_activation_rate_limiter() -> None:
+    """Clear in-memory activation consume rate-limit buckets (for isolated tests)."""
+    with _CONSUME_RATE_LOCK:
+        _CONSUME_ATTEMPTS.clear()
+
+
+def _enforce_consume_rate_limit(key: str, *, max_attempts: int, window_seconds: int) -> None:
+    now_mono = time.monotonic()
+    cutoff = now_mono - max(window_seconds, 1)
+    with _CONSUME_RATE_LOCK:
+        bucket = _CONSUME_ATTEMPTS[key]
+        while bucket and bucket[0] <= cutoff:
+            bucket.popleft()
+        if len(bucket) >= max_attempts:
+            raise RateLimitError(
+                "Demasiados intentos de activación. Espera unos minutos antes de reintentar."
+            )
+        bucket.append(now_mono)
+
+
+def _hash_activation_token(raw_token: str) -> str:
+    return hashlib.sha256(raw_token.strip().encode("utf-8")).hexdigest()
+
+
+def request_superadmin_activation(
+    db: Session,
+    *,
+    telegram_user_id: int,
+    request_id: str | None = None,
+    settings: Settings | None = None,
+) -> tuple[str, datetime, str]:
+    """Issue a single-use, short-lived activation link strictly for the configured Telegram owner."""
+    cfg = settings or get_settings()
+    if telegram_user_id <= 0 or telegram_user_id != cfg.superadmin_owner_telegram_id:
+        raise ForbiddenError(
+            "Solo el propietario autorizado por Telegram puede solicitar activación de superadministrador."
+        )
+
+    owner_email = (cfg.superadmin_owner_email or "").strip().lower()
+    if not owner_email or "@" not in owner_email:
+        raise DomainValidationError("SUPERADMIN_OWNER_EMAIL inválido en configuración.")
+
+    now = utcnow()
+    cooldown_cutoff = now - timedelta(seconds=max(cfg.activation_request_cooldown_seconds, 0))
+    latest = db.scalar(
+        select(SuperAdminActivationToken)
+        .where(SuperAdminActivationToken.telegram_user_id == telegram_user_id)
+        .order_by(SuperAdminActivationToken.created_at.desc())
+        .limit(1)
+    )
+    if latest is not None and latest.created_at > cooldown_cutoff:
+        raise RateLimitError(
+            f"Espera {cfg.activation_request_cooldown_seconds}s antes de solicitar otro enlace de activación."
+        )
+
+    hour_cutoff = now - timedelta(hours=1)
+    hourly_count = int(
+        db.scalar(
+            select(func.count(SuperAdminActivationToken.id)).where(
+                SuperAdminActivationToken.telegram_user_id == telegram_user_id,
+                SuperAdminActivationToken.created_at >= hour_cutoff,
+            )
+        )
+        or 0
+    )
+    if hourly_count >= max(cfg.activation_request_max_per_hour, 1):
+        raise RateLimitError(
+            "Límite horario de solicitudes de activación alcanzado. Intenta más tarde."
+        )
+
+    # Invalidate any previous unconsumed activation tokens for this owner
+    db.execute(
+        update(SuperAdminActivationToken)
+        .where(
+            SuperAdminActivationToken.telegram_user_id == telegram_user_id,
+            SuperAdminActivationToken.consumed_at.is_(None),
+        )
+        .values(consumed_at=now)
+    )
+
+    raw_token = secrets.token_urlsafe(32)
+    token_hash = _hash_activation_token(raw_token)
+    expires_at = now + timedelta(minutes=max(cfg.activation_token_ttl_minutes, 1))
+
+    record = SuperAdminActivationToken(
+        email=owner_email,
+        telegram_user_id=telegram_user_id,
+        token_hash=token_hash,
+        expires_at=expires_at,
+        consumed_at=None,
+        created_at=now,
+        request_id=request_id,
+    )
+    db.add(record)
+    db.flush()
+
+    log_service.record_service_log(
+        db,
+        ServiceLogCreate(
+            source="mcp",
+            level="INFO",
+            event_type="superadmin_activation_requested",
+            message=f"Enlace de activación super_admin emitido para propietario Telegram {telegram_user_id}.",
+            actor_telegram_id=telegram_user_id,
+            request_id=request_id,
+            details={"email": owner_email, "expires_at": expires_at.isoformat()},
+        ),
+    )
+    db.flush()
+
+    base_url = (cfg.public_web_base_url or "https://lacasadeljean.mena.date").strip().rstrip("/")
+    activation_url = f"{base_url}/superadmin/activar?token={raw_token}"
+    return activation_url, expires_at, owner_email
+
+
+def consume_superadmin_activation(
+    db: Session,
+    *,
+    token: str,
+    password: str,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+    settings: Settings | None = None,
+) -> SuperAdminActivationConsumeResponse:
+    """Validate single-use activation token, set owner password, and assign super_admin role."""
+    cfg = settings or get_settings()
+    rate_key = f"ip:{ip_address or 'unknown'}"
+    _enforce_consume_rate_limit(
+        rate_key,
+        max_attempts=cfg.activation_consume_max_attempts_per_window,
+        window_seconds=cfg.activation_consume_window_seconds,
+    )
+
+    owner_email = (cfg.superadmin_owner_email or "").strip().lower()
+    try:
+        clean_email, clean_password = validate_bootstrap_credentials(owner_email, password)
+    except ValueError as exc:
+        raise DomainValidationError(str(exc)) from exc
+
+    token_hash = _hash_activation_token(token)
+    now = utcnow()
+
+    consumed_row = db.execute(
+        update(SuperAdminActivationToken)
+        .where(
+            SuperAdminActivationToken.token_hash == token_hash,
+            SuperAdminActivationToken.consumed_at.is_(None),
+            SuperAdminActivationToken.expires_at > now,
+        )
+        .values(consumed_at=now)
+        .returning(
+            SuperAdminActivationToken.id,
+            SuperAdminActivationToken.email,
+            SuperAdminActivationToken.telegram_user_id,
+        )
+    ).first()
+
+    if consumed_row is None:
+        existing = db.scalar(
+            select(SuperAdminActivationToken).where(
+                SuperAdminActivationToken.token_hash == token_hash
+            )
+        )
+        log_service.record_service_log(
+            db,
+            ServiceLogCreate(
+                source="api",
+                level="WARNING",
+                event_type="superadmin_activation_rejected",
+                message="Intento fallido de activación super_admin (token inválido, expirado o reutilizado).",
+                request_id=request_id,
+                details={
+                    "reason": (
+                        "already_consumed"
+                        if existing is not None and existing.consumed_at is not None
+                        else "expired"
+                        if existing is not None and existing.expires_at <= now
+                        else "not_found"
+                    )
+                },
+            ),
+        )
+        db.commit()
+        if existing is not None and existing.consumed_at is not None:
+            raise UnauthorizedError("El enlace de activación ya fue utilizado.")
+        if existing is not None and existing.expires_at <= now:
+            raise UnauthorizedError("El enlace de activación ha expirado. Solicita uno nuevo por Telegram.")
+        raise UnauthorizedError("Enlace de activación inválido.")
+
+    if (
+        consumed_row.telegram_user_id != cfg.superadmin_owner_telegram_id
+        or consumed_row.email.strip().lower() != clean_email
+    ):
+        raise ForbiddenError("El token de activación no corresponde al propietario autorizado.")
+
+    roles = ensure_default_roles(db)
+    super_role = roles["super_admin"]
+
+    # Clear telegram_user_id from any unrelated row so unique constraint stays satisfied
+    other_tg_user = db.scalar(
+        select(User).where(
+            User.telegram_user_id == cfg.superadmin_owner_telegram_id,
+            func.lower(User.email) != clean_email,
+        )
+    )
+    if other_tg_user is not None:
+        other_tg_user.telegram_user_id = None
+        other_tg_user.updated_at = now
+        db.flush()
+
+    owner_user = db.scalar(select(User).where(func.lower(User.email) == clean_email))
+    previous_role_name: str | None = None
+    if owner_user is None:
+        owner_user = User(
+            role_id=super_role.id,
+            email=clean_email,
+            full_name="Propietario Superadministrador",
+            password_hash=hash_password(clean_password),
+            telegram_user_id=cfg.superadmin_owner_telegram_id,
+            is_active=True,
+            created_at=now,
+            updated_at=now,
+        )
+        db.add(owner_user)
+        db.flush()
+    else:
+        if owner_user.role_id != super_role.id:
+            old_role = db.get(type(super_role), owner_user.role_id)
+            previous_role_name = old_role.name if old_role else None
+        owner_user.role_id = super_role.id
+        owner_user.password_hash = hash_password(clean_password)
+        owner_user.telegram_user_id = cfg.superadmin_owner_telegram_id
+        owner_user.is_active = True
+        owner_user.updated_at = now
+        db.flush()
+
+    db.add(
+        AuditEvent(
+            actor_user_id=owner_user.id,
+            entity_type="user",
+            entity_id=owner_user.id,
+            action="superadmin_owner_activated",
+            before_state={"role": previous_role_name} if previous_role_name else None,
+            after_state={
+                "email": owner_user.email,
+                "role": "super_admin",
+                "telegram_user_id": cfg.superadmin_owner_telegram_id,
+                "is_active": True,
+            },
+            event_metadata={"source": "telegram_dm_activation", "activation_id": str(consumed_row.id)},
+            request_id=request_id,
+            created_at=now,
+        )
+    )
+    log_service.record_service_log(
+        db,
+        ServiceLogCreate(
+            source="api",
+            level="INFO",
+            event_type="superadmin_owner_activated",
+            message=f"Cuenta super_admin activada para {owner_user.email}.",
+            actor_telegram_id=cfg.superadmin_owner_telegram_id,
+            actor_user_id=owner_user.id,
+            request_id=request_id,
+            details={"email": owner_user.email, "role": "super_admin"},
+        ),
+    )
+    db.flush()
+
+    return SuperAdminActivationConsumeResponse(
+        ok=True,
+        email=owner_user.email,
+        role="super_admin",
     )

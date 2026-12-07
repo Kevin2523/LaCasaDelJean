@@ -353,6 +353,80 @@ class TrustedMCPBridgeClient:
 
         return {"ok": True, "result": data.get("result")}
 
+    def request_superadmin_activation_sync(
+        self,
+        *,
+        telegram_user_id: int,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Request a one-time super_admin activation link for the verified Telegram owner."""
+        if not self.config.allowed_telegram_users or telegram_user_id not in self.config.allowed_telegram_users:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "USER_NOT_ALLOWED",
+                    "message": f"El usuario de Telegram {telegram_user_id} no está autorizado en TELEGRAM_ALLOWED_USERS.",
+                },
+            }
+        try:
+            headers = self.build_headers(telegram_user_id=telegram_user_id, request_id=request_id)
+        except BridgeSecurityError as exc:
+            return {"ok": False, "error": {"code": exc.code, "message": exc.message}}
+
+        base_url = self.config.mcp_url.rstrip("/")
+        if base_url.endswith("/mcp"):
+            base_url = base_url[:-4]
+        endpoint = f"{base_url}/internal/superadmin-activation/request"
+
+        client_kwargs: dict[str, Any] = {"timeout": self.config.timeout_seconds}
+        if self._sync_transport is not None:
+            client_kwargs["transport"] = self._sync_transport
+
+        try:
+            with httpx.Client(**client_kwargs) as client:
+                response = client.post(endpoint, headers=headers)
+        except httpx.TimeoutException:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "MCP_TIMEOUT",
+                    "message": "Tiempo de espera agotado al contactar el servidor MCP privado.",
+                },
+            }
+        except httpx.HTTPError:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "MCP_UNREACHABLE",
+                    "message": "No fue posible conectar con el servidor MCP privado.",
+                },
+            }
+
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+
+        if response.status_code >= 400:
+            err = data.get("error") if isinstance(data, dict) else None
+            if isinstance(err, dict):
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": str(err.get("code") or f"MCP_HTTP_{response.status_code}"),
+                        "message": str(err.get("message") or f"Error HTTP {response.status_code}."),
+                    },
+                }
+            return {
+                "ok": False,
+                "error": {
+                    "code": f"MCP_HTTP_{response.status_code}",
+                    "message": f"El servidor MCP rechazó la solicitud con HTTP {response.status_code}.",
+                },
+            }
+
+        return {"ok": True, "result": data}
+
     def call_tool_sync(
         self,
         *,
@@ -441,3 +515,77 @@ class TrustedMCPBridgeClient:
             }
 
         return {"ok": True, "result": data.get("result")}
+
+    def request_superadmin_activation_sync(
+        self,
+        *,
+        telegram_user_id: int,
+        request_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Request a one-time super_admin activation link for the verified Telegram owner."""
+        if not self.config.allowed_telegram_users or telegram_user_id not in self.config.allowed_telegram_users:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "USER_NOT_ALLOWED",
+                    "message": f"El usuario de Telegram {telegram_user_id} no está autorizado en TELEGRAM_ALLOWED_USERS.",
+                },
+            }
+        try:
+            headers = self.build_headers(telegram_user_id=telegram_user_id, request_id=request_id)
+        except BridgeSecurityError as exc:
+            return {"ok": False, "error": {"code": exc.code, "message": exc.message}}
+
+        base_url = self.config.mcp_url.rstrip("/")
+        if base_url.endswith("/mcp"):
+            base_url = base_url[:-4]
+        endpoint = f"{base_url}/internal/superadmin-activation/request"
+
+        client_kwargs: dict[str, Any] = {"timeout": self.config.timeout_seconds}
+        if self._sync_transport is not None:
+            client_kwargs["transport"] = self._sync_transport
+
+        try:
+            with httpx.Client(**client_kwargs) as client:
+                response = client.post(endpoint, headers=headers)
+        except httpx.TimeoutException:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "MCP_TIMEOUT",
+                    "message": "Tiempo de espera agotado al contactar el servidor MCP privado.",
+                },
+            }
+        except httpx.HTTPError:
+            return {
+                "ok": False,
+                "error": {
+                    "code": "MCP_UNREACHABLE",
+                    "message": "No fue posible conectar con el servidor MCP privado.",
+                },
+            }
+
+        try:
+            data = response.json()
+        except ValueError:
+            data = {}
+
+        if response.status_code >= 400:
+            err = data.get("error") if isinstance(data, dict) else None
+            if isinstance(err, dict):
+                return {
+                    "ok": False,
+                    "error": {
+                        "code": str(err.get("code") or f"MCP_HTTP_{response.status_code}"),
+                        "message": str(err.get("message") or f"Error HTTP {response.status_code}."),
+                    },
+                }
+            return {
+                "ok": False,
+                "error": {
+                    "code": f"MCP_HTTP_{response.status_code}",
+                    "message": f"El servidor MCP rechazó la solicitud con HTTP {response.status_code}.",
+                },
+            }
+
+        return {"ok": True, "result": data}
