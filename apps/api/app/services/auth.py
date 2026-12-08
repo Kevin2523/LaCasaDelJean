@@ -10,6 +10,7 @@ import uuid
 from collections import defaultdict, deque
 from datetime import datetime, timedelta
 
+import httpx
 import jwt
 from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session, joinedload
@@ -25,6 +26,7 @@ from app.schemas.auth import (
     AuthUserOut,
     LoginResponse,
     SuperAdminActivationConsumeResponse,
+    SuperAdminTelegramDispatchResponse,
 )
 from app.schemas.common import PaginatedResponse
 from app.schemas.logs import ServiceLogCreate
@@ -33,6 +35,7 @@ from app.services.errors import (
     DomainValidationError,
     ForbiddenError,
     RateLimitError,
+    ServiceUnavailableError,
     UnauthorizedError,
 )
 
@@ -621,4 +624,124 @@ def consume_superadmin_activation(
         ok=True,
         email=owner_user.email,
         role="super_admin",
+    )
+
+
+def _parse_allowed_telegram_ids(raw: str) -> set[int]:
+    ids: set[int] = set()
+    for part in (raw or "").split(","):
+        cleaned = part.strip()
+        if cleaned.isdigit() and int(cleaned) > 0:
+            ids.add(int(cleaned))
+    return ids
+
+
+def _send_telegram_bot_message(
+    *,
+    bot_token: str,
+    chat_id: int,
+    text: str,
+) -> None:
+    """Deliver a direct message via Telegram Bot API without exposing token in exceptions."""
+    url = f"https://api.telegram.org/bot{bot_token}/sendMessage"
+    try:
+        with httpx.Client(timeout=10.0) as client:
+            resp = client.post(
+                url,
+                json={
+                    "chat_id": chat_id,
+                    "text": text,
+                    "disable_web_page_preview": True,
+                },
+            )
+    except httpx.HTTPError as exc:
+        raise ServiceUnavailableError(
+            "No fue posible conectar con Telegram Bot API."
+        ) from exc
+
+    if resp.status_code != 200:
+        raise ServiceUnavailableError(
+            f"Telegram Bot API rechazó el envío (HTTP {resp.status_code})."
+        )
+    try:
+        payload = resp.json()
+    except ValueError as exc:
+        raise ServiceUnavailableError("Respuesta inválida de Telegram Bot API.") from exc
+    if not isinstance(payload, dict) or not payload.get("ok"):
+        raise ServiceUnavailableError("Telegram Bot API no confirmó la entrega del mensaje.")
+
+
+def dispatch_superadmin_activation_via_telegram(
+    db: Session,
+    *,
+    ip_address: str | None = None,
+    request_id: str | None = None,
+    settings: Settings | None = None,
+) -> SuperAdminTelegramDispatchResponse:
+    """Issue a one-time activation link and deliver it exclusively to the owner's Telegram ID."""
+    cfg = settings or get_settings()
+    _enforce_consume_rate_limit(
+        f"tg-dispatch:{ip_address or 'unknown'}",
+        max_attempts=5,
+        window_seconds=cfg.activation_consume_window_seconds,
+    )
+
+    bot_token = (cfg.telegram_bot_token or "").strip()
+    if not bot_token or bot_token.startswith(_INSECURE_SECRET_PREFIXES):
+        raise ServiceUnavailableError(
+            "El envío directo por Telegram no está configurado en el servidor."
+        )
+
+    owner_tg_id = cfg.superadmin_owner_telegram_id
+    allowed_ids = _parse_allowed_telegram_ids(cfg.telegram_allowed_users)
+    if allowed_ids and owner_tg_id not in allowed_ids:
+        raise ForbiddenError(
+            "El Telegram ID del propietario no está habilitado en TELEGRAM_ALLOWED_USERS."
+        )
+
+    activation_url, _expires_at, owner_email = request_superadmin_activation(
+        db,
+        telegram_user_id=owner_tg_id,
+        request_id=request_id,
+        settings=cfg,
+    )
+
+    message_text = (
+        "🔐 Activación de Superadministrador — La Casa del Jean\n\n"
+        f"Cuenta: {owner_email}\n"
+        f"Enlace de un solo uso (expira en {cfg.activation_token_ttl_minutes} min):\n"
+        f"{activation_url}\n\n"
+        "Abre este enlace en tu navegador para definir tu contraseña e iniciar sesión en /superadmin/login."
+    )
+
+    try:
+        _send_telegram_bot_message(
+            bot_token=bot_token,
+            chat_id=owner_tg_id,
+            text=message_text,
+        )
+    except ServiceUnavailableError:
+        db.rollback()
+        log_service.record_service_log(
+            db,
+            ServiceLogCreate(
+                source="api",
+                level="ERROR",
+                event_type="superadmin_activation_delivery_failed",
+                message="Fallo al entregar enlace de activación super_admin vía Telegram Bot API.",
+                actor_telegram_id=owner_tg_id,
+                request_id=request_id,
+                details={"email": owner_email},
+            ),
+        )
+        db.commit()
+        raise
+
+    db.commit()
+    return SuperAdminTelegramDispatchResponse(
+        ok=True,
+        message=(
+            "Se envió un enlace de activación de un solo uso al Telegram del propietario "
+            f"autorizado (válido por {cfg.activation_token_ttl_minutes} minutos)."
+        ),
     )

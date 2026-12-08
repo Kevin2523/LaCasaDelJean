@@ -53,6 +53,13 @@ class SuperAdminActivationConsumeResponse(BaseModel):
     role: str
 
 
+class SuperAdminTelegramDispatchResponse(BaseModel):
+    """Generic acknowledgement after sending a one-time link to the owner's Telegram."""
+
+    ok: bool = True
+    message: str
+
+
 class AuditEventOut(BaseModel):
     """Serialized immutable audit event for admin inspection."""
 

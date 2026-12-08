@@ -520,3 +520,85 @@ def test_owner_superadmin_activation_flow_ttl_replay_rate_limit_and_rbac(
         json={"token": "invalid_token_1234567890", "password": owner_password},
     )
     assert rate_resp.status_code == 429
+
+
+def test_public_telegram_dispatch_sends_only_to_owner_and_never_leaks_token(
+    migrated_db: Engine, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from urllib.parse import parse_qs, urlparse
+    from app.services import auth as auth_service
+
+    auth_service.reset_activation_rate_limiter()
+
+    # 1. Missing TELEGRAM_BOT_TOKEN returns 503 cleanly
+    client_no_tg = _make_client(migrated_db)
+    resp_503 = client_no_tg.post("/api/v1/auth/superadmin/request-telegram-link")
+    assert resp_503.status_code == 503
+
+    # 2. Configured TELEGRAM_BOT_TOKEN sends to owner chat_id 5934098780 only
+    sent_messages: list[dict[str, object]] = []
+
+    def fake_send(*, bot_token: str, chat_id: int, text: str) -> None:
+        sent_messages.append({"bot_token": bot_token, "chat_id": chat_id, "text": text})
+
+    monkeypatch.setattr(auth_service, "_send_telegram_bot_message", fake_send)
+
+    settings = Settings(
+        app_env="test",
+        jwt_secret_key=TEST_JWT_SECRET,
+        hermes_mcp_shared_secret=TEST_MCP_SECRET,
+        access_token_ttl_minutes=60,
+        telegram_bot_token="123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890",
+        telegram_allowed_users="5934098780",
+    )
+    app = create_app(session_factory=build_session_factory(migrated_db), settings=settings)
+    client = TestClient(app)
+
+    auth_service.reset_activation_rate_limiter()
+    resp = client.post("/api/v1/auth/superadmin/request-telegram-link")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["ok"] is True
+    # HTTP response must NEVER contain the activation URL or raw token
+    assert "token=" not in resp.text
+    assert "/superadmin/activar" not in resp.text
+
+    assert len(sent_messages) == 1
+    assert sent_messages[0]["chat_id"] == 5934098780
+    dm_text = str(sent_messages[0]["text"])
+    assert "https://lacasadeljean.mena.date/superadmin/activar?token=" in dm_text
+
+    # 3. Cooldown rejects immediate second dispatch (429)
+    cooldown_resp = client.post("/api/v1/auth/superadmin/request-telegram-link")
+    assert cooldown_resp.status_code == 429
+
+    # 4. Extract token from Telegram DM and activate kjmg2325@gmail.com as super_admin
+    url_line = next(line for line in dm_text.splitlines() if "token=" in line)
+    raw_token = parse_qs(urlparse(url_line.strip()).query)["token"][0]
+    owner_password = "TelegramDeliveredPass#2026!"
+
+    act_resp = client.post(
+        "/api/v1/auth/superadmin/activate",
+        json={"token": raw_token, "password": owner_password},
+    )
+    assert act_resp.status_code == 200, act_resp.text
+    assert act_resp.json() == {"ok": True, "email": "kjmg2325@gmail.com", "role": "super_admin"}
+
+    # 5. Token cannot be replayed
+    assert (
+        client.post(
+            "/api/v1/auth/superadmin/activate",
+            json={"token": raw_token, "password": owner_password},
+        ).status_code
+        == 401
+    )
+
+    # 6. Owner logs in and verifies logs do not contain raw token or bot token
+    jwt_token = _login_bearer(client, "kjmg2325@gmail.com", owner_password)
+    logs_resp = client.get(
+        "/api/v1/superadmin/logs",
+        headers={"Authorization": f"Bearer {jwt_token}"},
+    )
+    assert logs_resp.status_code == 200
+    assert raw_token not in logs_resp.text
+    assert "123456789:ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890" not in logs_resp.text

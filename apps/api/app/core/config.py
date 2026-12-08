@@ -37,6 +37,8 @@ class Settings(BaseSettings):
     activation_request_max_per_hour: int = 5
     activation_consume_max_attempts_per_window: int = 10
     activation_consume_window_seconds: int = 900
+    telegram_bot_token: str = ""
+    telegram_allowed_users: str = ""
 
     @property
     def cors_origins_list(self) -> list[str]:
