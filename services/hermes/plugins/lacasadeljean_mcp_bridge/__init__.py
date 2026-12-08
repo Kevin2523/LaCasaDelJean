@@ -101,7 +101,7 @@ _PROPOSE_STATUS_RE = re.compile(
 )
 
 _ACTIVATE_SUPERADMIN_RE = re.compile(
-    r"^\s*ACTIVAR\s+SUPERADMIN(?:\s+([^\s]+))?\s*$",
+    r"^\s*ACTIVAR\s+SUPERADMIN(?:\s+([^\s]+))?\s*\.?\s*$",
     re.IGNORECASE,
 )
 
