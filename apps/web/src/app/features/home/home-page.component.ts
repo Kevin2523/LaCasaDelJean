@@ -1,10 +1,12 @@
 import { CommonModule } from '@angular/common';
-import { Component, OnInit, signal } from '@angular/core';
+import { Component, Inject, OnInit, computed, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
+import { WHATSAPP_NUMBER } from '../../core/config/api-config';
 import { CategorySummary, ProductListItem } from '../../core/models/catalog.models';
 import { CatalogApiService } from '../../core/services/catalog-api.service';
-import { getPlaceholderPhoto, HERO_PHOTO } from '../../core/utils/media-placeholders';
+import { getPlaceholderPhoto } from '../../core/utils/media-placeholders';
+import { buildWhatsappInquiryUrl } from '../../core/utils/whatsapp-link';
 import { ProductCardComponent } from '../../shared/components/product-card/product-card.component';
 import { StateBannerComponent } from '../../shared/components/state-banner/state-banner.component';
 
@@ -14,110 +16,134 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
   imports: [CommonModule, RouterLink, ProductCardComponent, StateBannerComponent],
   template: `
     <!-- Editorial Denim Hero -->
-    <section class="relative overflow-hidden border-b border-border bg-cream-warm">
-      <div class="mx-auto grid max-w-[1240px] items-center gap-8 px-4 py-10 md:grid-cols-12 md:px-7 md:py-16">
-        <div class="md:col-span-6 lg:col-span-5">
-          <span
-            class="inline-flex items-center gap-2 rounded-full border border-terracotta/30 bg-terracotta-soft px-3.5 py-1 text-xs font-semibold uppercase tracking-[0.14em] text-terracotta"
-          >
-            Colección Denim · Panamá
-          </span>
+    <section class="bg-cream">
+      <div class="mx-auto max-w-[1360px] px-4 pt-10 pb-8 md:px-8 md:pt-14 md:pb-10">
+        <div class="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
+          <!-- Left Copy Column -->
+          <div class="lg:col-span-5">
+            <p class="text-xs font-semibold uppercase tracking-[0.18em] text-terracotta">
+              Colección Denim · Panamá
+            </p>
+            <div class="mt-2.5 h-[2px] w-10 rounded-full bg-terracotta" aria-hidden="true"></div>
 
-          <h1 class="mt-4 font-editorial text-4xl font-bold leading-[1.12] tracking-tight text-denim sm:text-5xl">
-            El calce perfecto en cada prenda denim
-          </h1>
+            <h1 class="mt-5 font-editorial text-4xl font-bold leading-[1.06] tracking-tight text-denim sm:text-5xl lg:text-[3.5rem]">
+              Denim hecho para durar
+            </h1>
 
-          <p class="mt-4 text-base leading-relaxed text-ink-secondary">
-            Explora nuestro catálogo público actualizado con precios en Balboas
-            (<strong class="font-semibold text-denim">B/.</strong>), variantes por talla y color, y disponibilidad indicativa directamente desde inventario.
-          </p>
+            <div class="mt-7 flex flex-wrap items-center gap-3.5">
+              <a
+                routerLink="/catalogo"
+                class="inline-flex items-center justify-center gap-2 rounded-full bg-denim px-6 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-denim-deep"
+              >
+                <span>Ver catálogo</span>
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 4.5 21 12m0 0-7.5 7.5M21 12H3" />
+                </svg>
+              </a>
 
-          <div class="mt-7 flex flex-wrap gap-3">
-            <a
-              routerLink="/catalogo"
-              class="inline-flex items-center justify-center rounded-full bg-denim px-6 py-3 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-denim-deep"
-            >
-              Explorar catálogo
-            </a>
-            <a
-              routerLink="/catalogo"
-              [queryParams]="{ in_stock: 'true' }"
-              class="inline-flex items-center justify-center rounded-full border border-denim/25 bg-surface px-6 py-3 text-sm font-semibold text-denim transition-colors hover:border-denim hover:bg-denim-soft"
-            >
-              Ver disponibles hoy
-            </a>
+              <a
+                routerLink="/catalogo"
+                [queryParams]="{ in_stock: 'true' }"
+                class="inline-flex items-center justify-center rounded-full border border-border-strong bg-white px-6 py-3 text-sm font-semibold text-denim transition-colors hover:border-denim hover:bg-denim-soft/40"
+              >
+                Disponibles
+              </a>
+            </div>
+          </div>
+
+          <!-- Right Visual Card -->
+          <div class="lg:col-span-7">
+            <div class="relative aspect-[16/10] overflow-hidden rounded-3xl bg-denim-deep shadow-[0_18px_45px_rgba(22,45,76,0.16)]">
+              <img
+                src="/hero-denim.jpg"
+                width="1280"
+                height="800"
+                fetchpriority="high"
+                (error)="onHeroImageError($event)"
+                alt="Jeans denim doblados con costuras en contraste sobre fondo azul marino"
+                class="h-full w-full object-cover object-center"
+              />
+
+              <!-- Minimal Top-Left Label -->
+              <div class="absolute left-6 top-6 border-l-2 border-terracotta pl-3">
+                <p class="text-sm font-medium text-white sm:text-base">
+                  {{ activeSlide() }}
+                </p>
+              </div>
+
+              <!-- Bottom-Left Slide Indicator -->
+              <div class="absolute bottom-5 left-6 flex items-center gap-2" role="group" aria-label="Destacados de colección">
+                @for (slide of heroSlides; track slide; let idx = $index) {
+                  <button
+                    type="button"
+                    (click)="selectSlide(idx)"
+                    [attr.aria-label]="'Mostrar ' + slide"
+                    [attr.aria-pressed]="activeSlideIndex() === idx"
+                    class="h-2.5 rounded-full transition-all"
+                    [ngClass]="
+                      activeSlideIndex() === idx
+                        ? 'w-5 bg-terracotta ring-1 ring-white/80'
+                        : 'w-2.5 border border-white/70 bg-transparent hover:bg-white/30'
+                    "
+                  ></button>
+                }
+              </div>
+            </div>
           </div>
         </div>
 
-        <div class="md:col-span-6 lg:col-span-7">
-          <figure class="relative overflow-hidden rounded-2xl border border-border bg-denim shadow-[0_14px_36px_rgba(22,45,76,0.14)]">
-            <img
-              [src]="heroPhoto.url"
-              [alt]="heroPhoto.alt"
-              class="aspect-[16/10] w-full object-cover object-center"
-            />
-            <figcaption class="flex flex-wrap items-center justify-between gap-2 bg-denim/90 px-4 py-2.5 text-xs text-[#e7ddd1]">
-              <span class="font-medium text-white">Selección editorial · Denim clásico y casual</span>
-              <span>Foto ilustrativa: {{ heroPhoto.author }} ({{ heroPhoto.license }})</span>
-            </figcaption>
-          </figure>
-        </div>
-      </div>
-    </section>
+        <!-- Concise 4-Column Benefits Bar -->
+        <section aria-label="Información del catálogo" class="mt-10 md:mt-12">
+          <div class="rounded-2xl border border-border bg-white px-6 py-4 shadow-[0_4px_20px_rgba(22,45,76,0.04)]">
+            <div class="grid grid-cols-2 gap-4 lg:grid-cols-4 lg:gap-0 lg:divide-x lg:divide-border">
+              <div class="flex items-center gap-3 lg:pr-6">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-terracotta-soft text-xs font-bold text-terracotta">
+                  B/.
+                </span>
+                <p class="text-sm font-semibold text-denim">Precios en PAB</p>
+              </div>
 
-    <!-- 4-Column Trust Bar -->
-    <section aria-label="Ventajas del catálogo" class="border-b border-border bg-surface">
-      <div class="mx-auto grid max-w-[1240px] grid-cols-2 gap-4 px-4 py-6 md:grid-cols-4 md:px-7">
-        <div class="flex items-start gap-3">
-          <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-denim-soft text-denim font-bold text-sm">
-            B/.
-          </span>
-          <div>
-            <p class="text-sm font-semibold text-denim">Precios en Balboas</p>
-            <p class="text-xs text-ink-secondary">Moneda oficial PAB clara y transparente.</p>
-          </div>
-        </div>
+              <div class="flex items-center gap-3 lg:px-6">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-terracotta-soft text-terracotta">
+                  <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m21 7.5-9-5.25L3 7.5m18 0-9 5.25m9-5.25v9l-9 5.25M3 7.5l9 5.25M3 7.5v9l9 5.25m0-9v9" />
+                  </svg>
+                </span>
+                <p class="text-sm font-semibold text-denim">Stock indicativo</p>
+              </div>
 
-        <div class="flex items-start gap-3">
-          <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-terracotta-soft text-terracotta">
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 12.75 6 6 9-13.5" />
-            </svg>
-          </span>
-          <div>
-            <p class="text-sm font-semibold text-denim">Stock indicativo real</p>
-            <p class="text-xs text-ink-secondary">Disponibilidad conectada al inventario.</p>
-          </div>
-        </div>
+              <div class="flex items-center gap-3 lg:px-6">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-terracotta-soft text-terracotta">
+                  <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z" />
+                  </svg>
+                </span>
+                <p class="text-sm font-semibold text-denim">Tallas y colores</p>
+              </div>
 
-        <div class="flex items-start gap-3">
-          <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-denim-soft text-denim">
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M9.568 3H5.25A2.25 2.25 0 0 0 3 5.25v4.318c0 .597.237 1.17.659 1.591l9.581 9.581c.699.699 1.78.872 2.607.33a18.095 18.095 0 0 0 5.223-5.223c.542-.827.369-1.908-.33-2.607L11.16 3.66A2.25 2.25 0 0 0 9.568 3Z" />
-            </svg>
-          </span>
-          <div>
-            <p class="text-sm font-semibold text-denim">Tallas y colores</p>
-            <p class="text-xs text-ink-secondary">Filtra por talla, categoría y rango B/.</p>
+              <div class="flex items-center gap-3 lg:pl-6">
+                <span class="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-terracotta-soft text-terracotta">
+                  <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.9" aria-hidden="true">
+                    <path stroke-linecap="round" stroke-linejoin="round" d="m3.75 13.5 10.5-11.25L12 10.5h8.25L9.75 21.75 12 13.5H3.75Z" />
+                  </svg>
+                </span>
+                <a
+                  [href]="directWhatsappUrl"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  class="text-sm font-semibold text-denim underline decoration-border-strong transition-colors hover:text-terracotta"
+                >
+                  WhatsApp directo
+                </a>
+              </div>
+            </div>
           </div>
-        </div>
-
-        <div class="flex items-start gap-3">
-          <span class="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-terracotta-soft text-terracotta">
-            <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-              <path stroke-linecap="round" stroke-linejoin="round" d="M13.5 21v-7.5a.75.75 0 0 1 .75-.75h3a.75.75 0 0 1 .75.75V21m-4.5 0H2.36m11.14 0H18m0 0h3.64m-1.39 0V9.349M3.75 21V9.349m0 0a3.001 3.001 0 0 0 3.75-.615A2.993 2.993 0 0 0 9.75 9.75c.896 0 1.7-.393 2.25-1.016a2.993 2.993 0 0 0 2.25 1.016c.896 0 1.7-.393 2.25-1.015a3.001 3.001 0 0 0 3.75.614" />
-            </svg>
-          </span>
-          <div>
-            <p class="text-sm font-semibold text-denim">Consulta directa</p>
-            <p class="text-xs text-ink-secondary">Sin registros obligatorios ni cuentas.</p>
-          </div>
-        </div>
+        </section>
       </div>
     </section>
 
     <!-- Main Home Content -->
-    <div class="mx-auto max-w-[1240px] px-4 py-12 md:px-7">
+    <div class="mx-auto max-w-[1360px] px-4 py-10 md:px-8 md:py-12">
       @if (errorMessage()) {
         <app-state-banner
           variant="error"
@@ -132,24 +158,24 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p class="text-xs font-semibold uppercase tracking-[0.16em] text-terracotta">
-                Explora por línea
+                Por línea
               </p>
               <h2 id="home-categories-heading" class="mt-1 font-editorial text-2xl font-bold text-denim sm:text-3xl">
-                Categorías destacadas
+                Categorías
               </h2>
             </div>
             <a
               routerLink="/catalogo"
               class="text-sm font-semibold text-denim hover:text-terracotta hover:underline"
             >
-              Ver todo el catálogo →
+              Ver todo →
             </a>
           </div>
 
           @if (loading()) {
-            <div class="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5" aria-busy="true">
-              @for (item of [1, 2, 3, 4, 5]; track item) {
-                <div class="aspect-[4/5] animate-pulse rounded-2xl bg-cream-warm"></div>
+            <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4" aria-busy="true">
+              @for (item of [1, 2, 3, 4]; track item) {
+                <div class="aspect-[4/3] animate-pulse rounded-2xl bg-cream-warm"></div>
               }
             </div>
           } @else if (categories().length === 0) {
@@ -157,16 +183,16 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
               <app-state-banner
                 variant="empty"
                 title="Aún no hay categorías publicadas"
-                message="Cuando se activen categorías en el catálogo aparecerán aquí automáticamente."
+                message="Cuando se activen categorías aparecerán aquí automáticamente."
               />
             </div>
           } @else {
-            <div class="mt-6 grid grid-cols-2 gap-4 sm:grid-cols-3 lg:grid-cols-5">
+            <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
               @for (cat of categories(); track cat.id) {
                 <a
                   [routerLink]="['/catalogo']"
                   [queryParams]="{ categoria: cat.slug }"
-                  class="group relative flex aspect-[4/5] flex-col justify-end overflow-hidden rounded-2xl border border-border bg-denim shadow-sm transition-transform duration-300 hover:-translate-y-1"
+                  class="group relative flex aspect-[4/3] flex-col justify-end overflow-hidden rounded-2xl border border-border bg-denim shadow-sm transition-transform duration-300 hover:-translate-y-1"
                 >
                   <img
                     [src]="categoryPhotoUrl(cat)"
@@ -174,12 +200,9 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
                     loading="lazy"
                     class="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
                   />
-                  <div class="absolute inset-0 bg-gradient-to-t from-denim-deep/90 via-denim/30 to-transparent"></div>
+                  <div class="absolute inset-0 bg-gradient-to-t from-denim-deep/95 via-denim/30 to-transparent"></div>
                   <div class="relative z-10 p-4 text-white">
                     <h3 class="font-editorial text-lg font-bold leading-tight">{{ cat.name }}</h3>
-                    @if (cat.description) {
-                      <p class="mt-1 line-clamp-2 text-xs text-[#e7ddd1]">{{ cat.description }}</p>
-                    }
                   </div>
                 </a>
               }
@@ -188,29 +211,29 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
         </section>
 
         <!-- Featured Products Section -->
-        <section aria-labelledby="home-featured-heading" class="mt-14">
+        <section aria-labelledby="home-featured-heading" class="mt-12">
           <div class="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p class="text-xs font-semibold uppercase tracking-[0.16em] text-terracotta">
-                Recién publicados
+                Recién llegados
               </p>
               <h2 id="home-featured-heading" class="mt-1 font-editorial text-2xl font-bold text-denim sm:text-3xl">
-                Destacados del catálogo
+                Destacados
               </h2>
             </div>
             <a
               routerLink="/catalogo"
               class="text-sm font-semibold text-denim hover:text-terracotta hover:underline"
             >
-              Explorar todas las prendas →
+              Ver más →
             </a>
           </div>
 
           @if (loading()) {
-            <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4" aria-busy="true">
+            <div class="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4" aria-busy="true">
               @for (item of [1, 2, 3, 4]; track item) {
-                <div class="overflow-hidden rounded-2xl border border-border bg-surface">
-                  <div class="aspect-[4/5] animate-pulse bg-cream-warm"></div>
+                <div class="overflow-hidden rounded-2xl border border-border bg-white">
+                  <div class="aspect-[4/3] animate-pulse bg-cream-warm"></div>
                   <div class="space-y-2 p-4">
                     <div class="h-3 w-20 animate-pulse rounded bg-cream-warm"></div>
                     <div class="h-5 w-3/4 animate-pulse rounded bg-cream-warm"></div>
@@ -224,11 +247,11 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
               <app-state-banner
                 variant="empty"
                 title="Catálogo en preparación"
-                message="Todavía no hay productos publicados disponibles para mostrar."
+                message="Todavía no hay productos publicados disponibles."
               />
             </div>
           } @else {
-            <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <div class="mt-6 grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-4">
               @for (product of featuredProducts(); track product.id) {
                 <app-product-card [product]="product" />
               }
@@ -240,16 +263,29 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
   `,
 })
 export class HomePageComponent implements OnInit {
-  readonly heroPhoto = HERO_PHOTO;
+  readonly heroSlides = ['Denim clásico', 'Tiro alto & slim', 'Chaquetas PAB'];
+  readonly activeSlideIndex = signal(0);
+  readonly activeSlide = computed(() => this.heroSlides[this.activeSlideIndex()]);
+
   readonly loading = signal(true);
   readonly errorMessage = signal<string | null>(null);
   readonly categories = signal<CategorySummary[]>([]);
   readonly featuredProducts = signal<ProductListItem[]>([]);
+  readonly directWhatsappUrl: string;
 
-  constructor(private readonly catalogApi: CatalogApiService) {}
+  constructor(
+    private readonly catalogApi: CatalogApiService,
+    @Inject(WHATSAPP_NUMBER) whatsappNumber: string
+  ) {
+    this.directWhatsappUrl = buildWhatsappInquiryUrl(null, whatsappNumber);
+  }
 
   ngOnInit(): void {
     this.loadHomeData();
+  }
+
+  selectSlide(index: number): void {
+    this.activeSlideIndex.set(index);
   }
 
   loadHomeData(): void {
@@ -274,5 +310,14 @@ export class HomePageComponent implements OnInit {
 
   categoryPhotoUrl(category: CategorySummary): string {
     return getPlaceholderPhoto(`${category.slug} ${category.name}`).url;
+  }
+
+  onHeroImageError(event: Event): void {
+    const img = event.target as HTMLImageElement | null;
+    if (!img || img.dataset['fallbackApplied']) {
+      return;
+    }
+    img.dataset['fallbackApplied'] = 'true';
+    img.src = '/hero-denim.svg';
   }
 }

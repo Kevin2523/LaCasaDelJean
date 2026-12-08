@@ -7,75 +7,137 @@ export interface LicensedPhoto {
   sourceUrl: string;
 }
 
+function buildLocalDenimSvg(
+  width: number,
+  height: number,
+  label: string,
+  motif: 'jeans' | 'jacket' | 'shirt' | 'shorts' | 'hero'
+): string {
+  const motifPath =
+    motif === 'jacket'
+      ? `<g fill="rgba(255,255,255,0.03)" stroke="#f8f4ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+           <path d="M292 142 L352 118 L400 148 L448 118 L508 142 L572 342 L520 356 L494 252 L494 468 L306 468 L306 252 L280 356 L228 342 Z"/>
+           <path d="M352 118 L374 166 L400 148 L426 166 L448 118" fill="none"/>
+           <line x1="400" y1="148" x2="400" y2="468"/>
+           <rect x="330" y="216" width="44" height="52" rx="4" fill="none"/>
+           <line x1="330" y1="232" x2="374" y2="232"/>
+           <rect x="426" y="216" width="44" height="52" rx="4" fill="none"/>
+           <line x1="426" y1="232" x2="470" y2="232"/>
+         </g>`
+      : motif === 'shirt'
+        ? `<g fill="rgba(255,255,255,0.03)" stroke="#f8f4ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+             <path d="M294 146 L354 120 L400 146 L446 120 L506 146 L562 292 L506 312 L486 244 L486 468 L314 468 L314 244 L294 312 L238 292 Z"/>
+             <path d="M354 120 L378 164 L400 146 L422 164 L446 120" fill="none"/>
+             <line x1="400" y1="146" x2="400" y2="468" stroke-dasharray="6 8"/>
+           </g>`
+        : motif === 'shorts'
+          ? `<g fill="rgba(255,255,255,0.03)" stroke="#f8f4ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+               <path d="M298 156 L502 156 L528 396 L420 396 L400 290 L380 396 L272 396 Z"/>
+               <line x1="298" y1="188" x2="502" y2="188"/>
+               <line x1="400" y1="156" x2="400" y2="275"/>
+               <circle cx="400" cy="172" r="4" fill="#f8f4ee"/>
+               <line x1="276" y1="376" x2="383" y2="376"/>
+               <line x1="417" y1="376" x2="524" y2="376"/>
+             </g>`
+          : motif === 'hero'
+            ? `<g fill="rgba(255,255,255,0.04)" stroke="#f8f4ee" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round">
+                 <path d="M480 120 L600 80 L720 120" fill="none" stroke="#b85a34" stroke-width="6"/>
+                 <path d="M475 185 L725 185 L750 610 L632 610 L600 365 L568 610 L450 610 Z"/>
+                 <line x1="475" y1="224" x2="725" y2="224"/>
+                 <line x1="600" y1="185" x2="600" y2="345"/>
+                 <circle cx="600" cy="204" r="5" fill="#b85a34" stroke="none"/>
+               </g>`
+            : `<g fill="rgba(255,255,255,0.03)" stroke="#f8f4ee" stroke-width="3" stroke-linecap="round" stroke-linejoin="round">
+                 <path d="M312 108 L488 108 L514 488 L424 488 L400 278 L376 488 L286 488 Z"/>
+                 <line x1="312" y1="140" x2="488" y2="140"/>
+                 <line x1="400" y1="108" x2="400" y2="256"/>
+                 <circle cx="400" cy="124" r="4" fill="#f8f4ee"/>
+                 <line x1="288" y1="468" x2="378" y2="468"/>
+                 <line x1="422" y1="468" x2="512" y2="468"/>
+               </g>`;
+
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="${width}" height="${height}" viewBox="0 0 ${width} ${height}" role="img" aria-label="${label}">
+  <defs>
+    <linearGradient id="g" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#193354"/>
+      <stop offset="100%" stop-color="#122642"/>
+    </linearGradient>
+  </defs>
+  <rect width="${width}" height="${height}" fill="url(#g)"/>
+  ${motifPath}
+</svg>`;
+
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
 /**
- * Curated real placeholder photos with verified open licenses (Pexels License & Wikimedia Commons),
- * matching the approved references in docs/prototipo-fase2/README.md.
+ * Local lightweight SVG placeholders in brand palette (zero external network requests).
  */
 export const HERO_PHOTO: LicensedPhoto = {
   id: 'hero-denim',
-  url: 'https://images.pexels.com/photos/37076315/pexels-photo-37076315.jpeg?auto=compress&cs=tinysrgb&w=1280',
+  url: buildLocalDenimSvg(1200, 750, 'Colección Denim', 'hero'),
   alt: 'Colección de jeans y prendas denim en tonos índigo',
-  author: 'Pexels (#37076315)',
-  license: 'Pexels License',
-  sourceUrl: 'https://www.pexels.com/photo/stylish-model-posing-in-casual-denim-and-white-tee-37076315/',
+  author: 'La Casa del Jean',
+  license: 'Ilustración SVG local',
+  sourceUrl: '/catalogo',
 };
 
 export const PLACEHOLDER_PHOTOS: LicensedPhoto[] = [
   {
     id: 'jeans-indigo',
-    url: 'https://images.pexels.com/photos/6764017/pexels-photo-6764017.jpeg?auto=compress&cs=tinysrgb&w=900',
-    alt: 'Jean clásico índigo con chaqueta denim',
-    author: 'Pexels (#6764017)',
-    license: 'Pexels License',
-    sourceUrl: 'https://www.pexels.com/photo/man-in-jean-jacket-and-pants-on-white-backg-6764017/',
+    url: buildLocalDenimSvg(800, 600, 'Jeans Índigo', 'jeans'),
+    alt: 'Jean clásico índigo',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
   {
     id: 'damas-denim',
-    url: 'https://images.pexels.com/photos/37076315/pexels-photo-37076315.jpeg?auto=compress&cs=tinysrgb&w=900',
-    alt: 'Jean tiro alto slim con camiseta blanca',
-    author: 'Pexels (#37076315)',
-    license: 'Pexels License',
-    sourceUrl: 'https://www.pexels.com/photo/stylish-model-posing-in-casual-denim-and-white-tee-37076315/',
+    url: buildLocalDenimSvg(800, 600, 'Denim Dama', 'jeans'),
+    alt: 'Jean tiro alto slim',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
   {
     id: 'chaqueta-denim',
-    url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/3/3c/Jean_jacket.jpg/960px-Jean_jacket.jpg',
+    url: buildLocalDenimSvg(800, 600, 'Chaqueta Denim', 'jacket'),
     alt: 'Chaqueta denim tradicional azul índigo',
-    author: 'NikosLikomitros',
-    license: 'CC0',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Jean_jacket.jpg',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
   {
     id: 'caballeros-camisa',
-    url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/8/88/Man_wearing_blue_denim_shirt_with_rolled_sleeves%2C_tan_chinos_1.jpg/960px-Man_wearing_blue_denim_shirt_with_rolled_sleeves%2C_tan_chinos_1.jpg',
-    alt: 'Camisa denim azul con pantalón chino arena',
-    author: 'May Lee',
-    license: 'CC BY-SA 2.0',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Man_wearing_blue_denim_shirt_with_rolled_sleeves,_tan_chinos_1.jpg',
+    url: buildLocalDenimSvg(800, 600, 'Denim Caballero', 'shirt'),
+    alt: 'Vestuario denim para caballero',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
   {
     id: 'damas-editorial',
-    url: 'https://images.pexels.com/photos/9713293/pexels-photo-9713293.jpeg?auto=compress&cs=tinysrgb&w=900',
+    url: buildLocalDenimSvg(800, 600, 'Corte Moderno', 'jeans'),
     alt: 'Prenda denim femenina de corte moderno',
-    author: 'Pexels (#9713293)',
-    license: 'Pexels License',
-    sourceUrl: 'https://www.pexels.com/photo/a-woman-wearing-crop-top-and-denim-jeans-9713293/',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
   {
     id: 'basicos-polo',
-    url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/0/0a/Various_colors_of_polo_shirt_at_JCPenney.jpg/960px-Various_colors_of_polo_shirt_at_JCPenney.jpg',
-    alt: 'Prendas básicas en algodón piqué',
-    author: 'Ser Amantio di Nicolao',
-    license: 'CC BY-SA 4.0',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Various_colors_of_polo_shirt_at_JCPenney.jpg',
+    url: buildLocalDenimSvg(800, 600, 'Shorts y Faldas', 'shorts'),
+    alt: 'Prendas frescas de mezclilla',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
   {
     id: 'familia-ninos',
-    url: 'https://upload.wikimedia.org/wikipedia/commons/thumb/c/c8/Man_in_marini%C3%A8re_with_child.jpg/960px-Man_in_marini%C3%A8re_with_child.jpg',
-    alt: 'Vestuario casual para niños y familia',
-    author: 'DimiTalen',
-    license: 'CC0',
-    sourceUrl: 'https://commons.wikimedia.org/wiki/File:Man_in_marini%C3%A8re_with_child.jpg',
+    url: buildLocalDenimSvg(800, 600, 'Vestuario Casual', 'shirt'),
+    alt: 'Vestuario casual denim',
+    author: 'La Casa del Jean',
+    license: 'Ilustración SVG local',
+    sourceUrl: '/catalogo',
   },
 ];
 
@@ -98,11 +160,11 @@ export function getPlaceholderPhoto(key: string): LicensedPhoto {
   if (normalized.includes('chaqueta') || normalized.includes('jacket')) {
     return PLACEHOLDER_PHOTOS[2];
   }
+  if (normalized.includes('short') || normalized.includes('falda') || normalized.includes('basico') || normalized.includes('polo')) {
+    return PLACEHOLDER_PHOTOS[5];
+  }
   if (normalized.includes('nino') || normalized.includes('niño') || normalized.includes('familia')) {
     return PLACEHOLDER_PHOTOS[6];
-  }
-  if (normalized.includes('basico') || normalized.includes('básico') || normalized.includes('polo')) {
-    return PLACEHOLDER_PHOTOS[5];
   }
   if (normalized.includes('slim') || normalized.includes('jean')) {
     return PLACEHOLDER_PHOTOS[0];
@@ -135,15 +197,14 @@ export function resolveCatalogImageUrl(
   if (!trimmed) {
     return getPlaceholderPhoto(fallbackKey).url;
   }
-  if (/^https?:\/\//i.test(trimmed)) {
+
+  if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
     return trimmed;
   }
+
   if (isSafeRelativeStoragePath(trimmed)) {
-    const encodedPath = trimmed
-      .split('/')
-      .map((segment) => encodeURIComponent(segment))
-      .join('/');
-    return `/media/${encodedPath}`;
+    return `/media/${trimmed}`;
   }
+
   return getPlaceholderPhoto(fallbackKey).url;
 }

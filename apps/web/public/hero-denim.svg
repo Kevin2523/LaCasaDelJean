@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1280" height="800" viewBox="0 0 1280 800" role="img" aria-label="Jeans denim doblados con costuras en contraste">
+  <defs>
+    <linearGradient id="studioBg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0e2038"/>
+      <stop offset="55%" stop-color="#162d4c"/>
+      <stop offset="100%" stop-color="#1d3c63"/>
+    </linearGradient>
+    <radialGradient id="softGlow" cx="68%" cy="48%" r="55%">
+      <stop offset="0%" stop-color="#3a6496" stop-opacity="0.38"/>
+      <stop offset="100%" stop-color="#0e2038" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="denimTop" x1="0" y1="0" x2="1" y2="0.8">
+      <stop offset="0%" stop-color="#224570"/>
+      <stop offset="50%" stop-color="#2c5688"/>
+      <stop offset="100%" stop-color="#1a375b"/>
+    </linearGradient>
+    <linearGradient id="denimMid" x1="0" y1="0" x2="1" y2="0.5">
+      <stop offset="0%" stop-color="#1b395e"/>
+      <stop offset="60%" stop-color="#254c7a"/>
+      <stop offset="100%" stop-color="#142b48"/>
+    </linearGradient>
+    <linearGradient id="denimBot" x1="0" y1="0" x2="1" y2="0.4">
+      <stop offset="0%" stop-color="#28507e"/>
+      <stop offset="50%" stop-color="#346398"/>
+      <stop offset="100%" stop-color="#193456"/>
+    </linearGradient>
+    <pattern id="twillWeave" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(38)">
+      <line x1="0" y1="0" x2="0" y2="10" stroke="#ffffff" stroke-opacity="0.055" stroke-width="2"/>
+      <line x1="5" y1="0" x2="5" y2="10" stroke="#081424" stroke-opacity="0.12" stroke-width="1.5"/>
+    </pattern>
+  </defs>
+
+  <!-- Studio Background -->
+  <rect width="1280" height="800" fill="url(#studioBg)"/>
+  <rect width="1280" height="800" fill="url(#softGlow)"/>
+
+  <!-- Bottom Folded Jean Layer -->
+  <g>
+    <path d="M270 615 C270 555 340 535 450 535 L1180 510 L1210 735 L335 735 C285 735 270 680 270 615 Z" fill="url(#denimBot)"/>
+    <path d="M270 615 C270 555 340 535 450 535 L1180 510 L1210 735 L335 735 C285 735 270 680 270 615 Z" fill="url(#twillWeave)"/>
+    <path d="M288 618 C315 572 375 558 465 555 L1160 532" fill="none" stroke="#c87248" stroke-width="2.5" stroke-dasharray="9 6" opacity="0.75"/>
+    <path d="M292 678 C335 660 400 652 510 650 L1185 636" fill="none" stroke="#0b1829" stroke-width="12" opacity="0.35"/>
+  </g>
+
+  <!-- Middle Folded Jean Layer -->
+  <g>
+    <path d="M250 480 C250 415 330 392 465 388 L1195 345 L1220 568 L345 595 C275 595 250 545 250 480 Z" fill="url(#denimMid)"/>
+    <path d="M250 480 C250 415 330 392 465 388 L1195 345 L1220 568 L345 595 C275 595 250 545 250 480 Z" fill="url(#twillWeave)"/>
+    <path d="M272 486 C295 436 365 416 475 412 L1175 370" fill="none" stroke="#c87248" stroke-width="2.5" stroke-dasharray="9 6" opacity="0.8"/>
+    <path d="M268 552 C325 588 415 588 530 582 L1195 552" fill="none" stroke="#081424" stroke-width="16" opacity="0.42"/>
+  </g>
+
+  <!-- Top Folded Jean Layer with Back Pocket & Contrast Stitching -->
+  <g>
+    <path d="M285 330 C285 245 385 215 530 198 L1160 45 L1250 385 L430 468 C320 474 285 410 285 330 Z" fill="url(#denimTop)"/>
+    <path d="M285 330 C285 245 385 215 530 198 L1160 45 L1250 385 L430 468 C320 474 285 410 285 330 Z" fill="url(#twillWeave)"/>
+
+    <!-- Folded edge highlight -->
+    <path d="M302 332 C312 258 400 232 538 214 L1155 66" fill="none" stroke="#6d95c4" stroke-width="3" opacity="0.35"/>
+
+    <!-- Back Pocket Silhouette -->
+    <path d="M545 148 L885 78 L930 235 L772 308 L590 280 Z" fill="#1e3f68" fill-opacity="0.65" stroke="#0c1c30" stroke-width="4"/>
+    <path d="M545 148 L885 78 L930 235 L772 308 L590 280 Z" fill="url(#twillWeave)"/>
+    <!-- Pocket Terracotta Double Stitching -->
+    <path d="M558 156 L874 91 L915 228 L770 295 L600 270 Z" fill="none" stroke="#d47a4f" stroke-width="2.6" stroke-dasharray="8 5"/>
+    <path d="M568 164 L864 102 L903 222 L769 283 L609 260 Z" fill="none" stroke="#d47a4f" stroke-width="2" stroke-dasharray="8 5" opacity="0.85"/>
+    <!-- Decorative Pocket Arcuate Stitch -->
+    <path d="M582 210 Q670 238 745 202 Q815 225 896 176" fill="none" stroke="#d47a4f" stroke-width="2.5" stroke-dasharray="7 5" opacity="0.85"/>
+
+    <!-- Copper Rivets -->
+    <circle cx="556" cy="154" r="6" fill="#c87248" stroke="#7a3e22" stroke-width="1.5"/>
+    <circle cx="878" cy="88" r="6" fill="#c87248" stroke="#7a3e22" stroke-width="1.5"/>
+
+    <!-- Outseam Double Stitch -->
+    <path d="M985 88 L1115 415" fill="none" stroke="#d47a4f" stroke-width="3" stroke-dasharray="10 6" opacity="0.85"/>
+    <path d="M998 85 L1128 412" fill="none" stroke="#d47a4f" stroke-width="2.2" stroke-dasharray="10 6" opacity="0.7"/>
+
+    <!-- Soft shadow under top layer -->
+    <path d="M300 412 C345 458 430 462 560 452 L1235 380" fill="none" stroke="#07111f" stroke-width="18" opacity="0.45"/>
+  </g>
+</svg>
