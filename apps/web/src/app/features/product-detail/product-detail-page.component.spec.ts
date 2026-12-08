@@ -4,10 +4,9 @@ import { of } from 'rxjs';
 import { WHATSAPP_NUMBER } from '../../core/config/api-config';
 import { ProductDetail } from '../../core/models/catalog.models';
 import { CatalogApiService } from '../../core/services/catalog-api.service';
-import { InquiryCartService } from '../../core/services/inquiry-cart.service';
 import { ProductDetailPageComponent } from './product-detail-page.component';
 
-describe('ProductDetailPageComponent (inquiry cart integration)', () => {
+describe('ProductDetailPageComponent (direct WhatsApp inquiry)', () => {
   const mockProduct: ProductDetail = {
     id: 'prod-1',
     category_id: 'cat-1',
@@ -90,7 +89,6 @@ describe('ProductDetailPageComponent (inquiry cart integration)', () => {
   };
 
   beforeEach(async () => {
-    window.localStorage.clear();
     const apiSpy = jasmine.createSpyObj<CatalogApiService>('CatalogApiService', [
       'getProductBySlug',
       'extractErrorMessage',
@@ -111,33 +109,25 @@ describe('ProductDetailPageComponent (inquiry cart integration)', () => {
     }).compileComponents();
   });
 
-  afterEach(() => {
-    window.localStorage.clear();
-  });
-
-  it('selects size and quantity, adds item to inquiry cart, and exposes direct wa.me link', () => {
+  it('selects size and exposes a standalone single-garment wa.me availability link', () => {
     const fixture = TestBed.createComponent(ProductDetailPageComponent);
     fixture.detectChanges();
 
     const component = fixture.componentInstance;
-    const cart = TestBed.inject(InquiryCartService);
 
-    // Select size 32 and increment quantity to 2
+    // Select size 32
     component.selectVariant(mockProduct.variants[1]);
-    component.incrementQuantity();
-    component.addToInquiryCart();
     fixture.detectChanges();
 
-    expect(cart.totalUnits()).toBe(2);
-    expect(cart.items()[0].sku).toBe('JCI-IND-32');
-    expect(cart.items()[0].size).toBe('32');
-
     const el = fixture.nativeElement as HTMLElement;
-    expect(el.textContent).toContain('Ver lista de consulta (2)');
+    expect(el.textContent).not.toContain('Agregar a lista de consulta');
+    expect(el.textContent).not.toContain('Ver lista de consulta');
 
     const directWa = el.querySelector('a[href^="https://wa.me/50765226428?text="]') as HTMLAnchorElement | null;
     expect(directWa).toBeTruthy();
-    expect(decodeURIComponent(directWa!.href)).toContain('JCI-IND-32');
-    expect(decodeURIComponent(directWa!.href)).toContain('Cantidad: 2');
+    const decoded = decodeURIComponent(directWa!.href);
+    expect(decoded).toContain('JCI-IND-32');
+    expect(decoded).toContain('Talla: 32');
+    expect(decoded).toContain('B/. 39.95');
   });
 });

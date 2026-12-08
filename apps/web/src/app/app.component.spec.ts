@@ -27,6 +27,6 @@ describe('AppComponent', () => {
     fixture.detectChanges();
     const compiled = fixture.nativeElement as HTMLElement;
     expect(compiled.textContent).toContain('La Casa del Jean');
-    expect(compiled.textContent).toContain('B/. (PAB)');
+    expect(compiled.textContent).toContain('B/. · PAB');
   });
 });

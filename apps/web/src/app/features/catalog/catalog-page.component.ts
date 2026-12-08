@@ -13,233 +13,388 @@ import { CatalogApiService } from '../../core/services/catalog-api.service';
 import { ProductCardComponent } from '../../shared/components/product-card/product-card.component';
 import { StateBannerComponent } from '../../shared/components/state-banner/state-banner.component';
 
+interface ColorSwatchOption {
+  label: string;
+  value: string;
+  hex: string;
+}
+
 @Component({
   selector: 'app-catalog-page',
   standalone: true,
   imports: [CommonModule, FormsModule, ProductCardComponent, StateBannerComponent],
   template: `
-    <div class="mx-auto max-w-[1240px] px-4 py-8 md:px-7 md:py-10">
-      <!-- Page Header -->
-      <div class="flex flex-col gap-4 border-b border-border pb-6 md:flex-row md:items-end md:justify-between">
-        <div>
-          <p class="text-xs font-semibold uppercase tracking-[0.16em] text-terracotta">
-            Catálogo Público · Moneda B/. (PAB)
-          </p>
-          <h1 class="mt-1 font-editorial text-3xl font-bold text-denim sm:text-4xl">
-            {{ activeCategoryName || 'Todas las prendas' }}
-          </h1>
-          <p class="mt-1 text-sm text-ink-secondary">
-            @if (!loading() && !errorMessage()) {
-              {{ total() }} {{ total() === 1 ? 'producto encontrado' : 'productos encontrados' }}
-            } @else {
-              Explora prendas disponibles con filtros por categoría, talla y precio.
-            }
-          </p>
-        </div>
-
-        <div class="flex flex-wrap items-center gap-3">
+    <div class="mx-auto max-w-[1360px] px-4 py-8 md:px-8 md:py-10">
+      <div class="grid items-start gap-8 lg:grid-cols-[270px_minmax(0,1fr)]">
+        <!-- Mobile Filters Toggle Bar -->
+        <div class="flex items-center justify-between gap-3 lg:hidden">
+          <div>
+            <h1 class="text-2xl font-bold tracking-tight text-ink">
+              {{ activeCategoryName || 'Catálogo' }}
+            </h1>
+            <p class="mt-0.5 text-sm text-ink-secondary">
+              Explora nuestra colección y encuentra lo que buscas.
+            </p>
+          </div>
           <button
             type="button"
             (click)="mobileFiltersOpen.set(!mobileFiltersOpen())"
             [attr.aria-expanded]="mobileFiltersOpen()"
-            class="inline-flex items-center gap-2 rounded-lg border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-denim hover:bg-cream-warm lg:hidden"
+            class="inline-flex shrink-0 items-center gap-2 rounded-xl border border-border-strong bg-white px-4 py-2 text-sm font-medium text-denim hover:bg-cream-warm"
           >
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
             </svg>
             Filtros
           </button>
-
-          <div class="flex min-w-0 flex-1 items-center gap-2 sm:flex-initial">
-            <label for="sort-select" class="shrink-0 text-xs font-medium text-ink-secondary">Ordenar:</label>
-            <select
-              id="sort-select"
-              [(ngModel)]="sortBy"
-              (ngModelChange)="applyFilters(1)"
-              class="min-w-0 max-w-full flex-1 rounded-lg border border-border-strong bg-white px-2.5 py-2 text-sm text-ink focus:border-denim focus:outline-none sm:flex-initial sm:px-3"
-            >
-              <option value="newest">Más recientes</option>
-              <option value="price_asc">Precio: menor a mayor (B/.)</option>
-              <option value="price_desc">Precio: mayor a menor (B/.)</option>
-              <option value="name_asc">Nombre: A – Z</option>
-              <option value="name_desc">Nombre: Z – A</option>
-            </select>
-          </div>
         </div>
-      </div>
 
-      <div class="mt-8 grid gap-8 lg:grid-cols-12">
-        <!-- Filters Sidebar -->
+        <!-- Filters Sidebar Card -->
         <aside
           aria-label="Filtros del catálogo"
-          class="lg:col-span-3"
           [class.hidden]="!mobileFiltersOpen()"
           [class.lg:block]="true"
         >
           <form
             (ngSubmit)="applyFilters(1)"
-            class="space-y-6 rounded-2xl border border-border bg-surface p-5 shadow-[0_2px_8px_rgba(22,45,76,0.04)]"
+            class="rounded-2xl border border-border bg-white p-5 shadow-[0_2px_10px_rgba(22,45,76,0.04)]"
           >
-            <!-- Search -->
-            <div>
-              <label for="catalog-search" class="block text-xs font-semibold uppercase tracking-[0.12em] text-denim">
-                Buscar
-              </label>
-              <input
-                id="catalog-search"
-                name="search"
-                type="search"
-                [(ngModel)]="search"
-                placeholder="Nombre, descripción o SKU"
-                class="mt-2 w-full rounded-lg border border-border-strong bg-white px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
-              />
+            <!-- Filter Card Header -->
+            <div class="flex items-center justify-between pb-4">
+              <div class="flex items-center gap-2 text-ink">
+                <svg class="h-4 w-4 text-denim" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
+                </svg>
+                <span class="text-base font-bold">Filtros</span>
+              </div>
+              <button
+                type="button"
+                (click)="clearFilters()"
+                class="text-xs font-semibold text-denim transition-colors hover:text-terracotta hover:underline"
+              >
+                Limpiar
+              </button>
             </div>
 
-            <!-- Categories -->
-            <div>
-              <p class="text-xs font-semibold uppercase tracking-[0.12em] text-denim">Categoría</p>
-              <div class="mt-2 space-y-1">
-                <button
-                  type="button"
-                  (click)="selectCategory('')"
-                  class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors"
-                  [ngClass]="
-                    categorySlug === ''
-                      ? 'bg-denim text-white font-semibold'
-                      : 'text-ink-secondary hover:bg-cream-warm hover:text-denim'
-                  "
+            <!-- Category Accordion -->
+            <div class="border-t border-border py-4">
+              <button
+                type="button"
+                (click)="catOpen.set(!catOpen())"
+                [attr.aria-expanded]="catOpen()"
+                class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
+              >
+                <span>Categoría</span>
+                <svg
+                  class="h-4 w-4 text-ink-secondary transition-transform"
+                  [class.rotate-180]="!catOpen()"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
                 >
-                  <span>Todas</span>
-                </button>
-                @for (cat of categories(); track cat.id) {
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+                </svg>
+              </button>
+
+              @if (catOpen()) {
+                <div class="mt-3 space-y-1">
                   <button
                     type="button"
-                    (click)="selectCategory(cat.slug)"
-                    class="flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-sm transition-colors"
+                    (click)="selectCategory('')"
+                    class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors"
                     [ngClass]="
-                      categorySlug === cat.slug
-                        ? 'bg-denim text-white font-semibold'
-                        : 'text-ink-secondary hover:bg-cream-warm hover:text-denim'
+                      categorySlug === ''
+                        ? 'bg-cream-warm/80 font-semibold text-ink'
+                        : 'text-ink-secondary hover:bg-cream-warm/50 hover:text-ink'
                     "
                   >
-                    <span>{{ cat.name }}</span>
+                    <span
+                      class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                      [ngClass]="
+                        categorySlug === ''
+                          ? 'border-denim bg-denim'
+                          : 'border-border-strong bg-white'
+                      "
+                    >
+                      @if (categorySlug === '') {
+                        <span class="h-1.5 w-1.5 rounded-full bg-white"></span>
+                      }
+                    </span>
+                    <span>Todas</span>
                   </button>
-                }
-              </div>
-            </div>
 
-            <!-- Size Chips -->
-            <div>
-              <p class="text-xs font-semibold uppercase tracking-[0.12em] text-denim">Talla</p>
-              <div class="mt-2 flex flex-wrap gap-1.5">
-                @for (s of commonSizes; track s) {
-                  <button
-                    type="button"
-                    (click)="toggleSize(s)"
-                    class="rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition-colors"
-                    [ngClass]="
-                      size === s
-                        ? 'border-denim bg-denim text-white'
-                        : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
-                    "
-                  >
-                    {{ s }}
-                  </button>
-                }
-              </div>
-            </div>
-
-            <!-- Color -->
-            <div>
-              <label for="catalog-color" class="block text-xs font-semibold uppercase tracking-[0.12em] text-denim">
-                Color
-              </label>
-              <input
-                id="catalog-color"
-                name="color"
-                type="text"
-                [(ngModel)]="color"
-                placeholder="Ej. Azul Índigo, Negro"
-                class="mt-2 w-full rounded-lg border border-border-strong bg-white px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
-              />
-            </div>
-
-            <!-- Price Range PAB -->
-            <div>
-              <p class="text-xs font-semibold uppercase tracking-[0.12em] text-denim">
-                Precio en Balboas (B/.)
-              </p>
-              <div class="mt-2 grid grid-cols-2 gap-2">
-                <div>
-                  <label for="min-price" class="sr-only">Precio mínimo B/.</label>
-                  <input
-                    id="min-price"
-                    name="minPrice"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    [(ngModel)]="minPricePab"
-                    placeholder="Mín B/."
-                    class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted"
-                  />
+                  @for (cat of categories(); track cat.id) {
+                    <button
+                      type="button"
+                      (click)="selectCategory(cat.slug)"
+                      class="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2 text-left text-sm transition-colors"
+                      [ngClass]="
+                        categorySlug === cat.slug
+                          ? 'bg-cream-warm/80 font-semibold text-ink'
+                          : 'text-ink-secondary hover:bg-cream-warm/50 hover:text-ink'
+                      "
+                    >
+                      <span
+                        class="flex h-4 w-4 shrink-0 items-center justify-center rounded-full border"
+                        [ngClass]="
+                          categorySlug === cat.slug
+                            ? 'border-denim bg-denim'
+                            : 'border-border-strong bg-white'
+                        "
+                      >
+                        @if (categorySlug === cat.slug) {
+                          <span class="h-1.5 w-1.5 rounded-full bg-white"></span>
+                        }
+                      </span>
+                      <span>{{ cat.name }}</span>
+                    </button>
+                  }
                 </div>
-                <div>
-                  <label for="max-price" class="sr-only">Precio máximo B/.</label>
-                  <input
-                    id="max-price"
-                    name="maxPrice"
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    [(ngModel)]="maxPricePab"
-                    placeholder="Máx B/."
-                    class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted"
-                  />
+              }
+            </div>
+
+            <!-- Size Accordion -->
+            <div class="border-t border-border py-4">
+              <button
+                type="button"
+                (click)="sizeOpen.set(!sizeOpen())"
+                [attr.aria-expanded]="sizeOpen()"
+                class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
+              >
+                <span>Talla</span>
+                <svg
+                  class="h-4 w-4 text-ink-secondary transition-transform"
+                  [class.rotate-180]="!sizeOpen()"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+                </svg>
+              </button>
+
+              @if (sizeOpen()) {
+                <div class="mt-3 flex flex-wrap gap-1.5">
+                  @for (s of commonSizes; track s) {
+                    <button
+                      type="button"
+                      (click)="toggleSize(s)"
+                      class="min-w-[38px] rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors"
+                      [ngClass]="
+                        size === s
+                          ? 'border-denim bg-denim text-white font-semibold'
+                          : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                      "
+                    >
+                      {{ s }}
+                    </button>
+                  }
                 </div>
-              </div>
+              }
+            </div>
+
+            <!-- Color Accordion -->
+            <div class="border-t border-border py-4">
+              <button
+                type="button"
+                (click)="colorOpen.set(!colorOpen())"
+                [attr.aria-expanded]="colorOpen()"
+                class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
+              >
+                <span>Color</span>
+                <svg
+                  class="h-4 w-4 text-ink-secondary transition-transform"
+                  [class.rotate-180]="!colorOpen()"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+                </svg>
+              </button>
+
+              @if (colorOpen()) {
+                <div class="mt-3">
+                  <div class="flex flex-wrap items-center gap-2">
+                    @for (swatch of colorSwatches; track swatch.value) {
+                      <button
+                        type="button"
+                        (click)="toggleColorSwatch(swatch.value)"
+                        [title]="swatch.label"
+                        [attr.aria-label]="'Filtrar por color ' + swatch.label"
+                        [attr.aria-pressed]="color.toLowerCase() === swatch.value.toLowerCase()"
+                        class="h-7 w-7 rounded-full border border-black/15 transition-transform hover:scale-105"
+                        [style.background-color]="swatch.hex"
+                        [ngClass]="
+                          color.toLowerCase() === swatch.value.toLowerCase()
+                            ? 'ring-2 ring-denim ring-offset-2'
+                            : ''
+                        "
+                      ></button>
+                    }
+                    <button
+                      type="button"
+                      (click)="customColorOpen.set(!customColorOpen())"
+                      [attr.aria-expanded]="customColorOpen()"
+                      aria-label="Escribir otro color"
+                      title="Otro color"
+                      class="inline-flex h-7 w-7 items-center justify-center rounded-full border border-border-strong bg-white text-xs font-bold text-ink-secondary hover:border-denim hover:text-denim"
+                    >
+                      +
+                    </button>
+                  </div>
+
+                  @if (customColorOpen() || (color && !isPresetColor(color))) {
+                    <div class="mt-3">
+                      <label for="catalog-color" class="sr-only">Color personalizado</label>
+                      <input
+                        id="catalog-color"
+                        name="color"
+                        type="text"
+                        [(ngModel)]="color"
+                        placeholder="Ej. Azul Índigo, Negro"
+                        class="w-full rounded-lg border border-border-strong bg-white px-3 py-1.5 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
+                      />
+                    </div>
+                  }
+                </div>
+              }
+            </div>
+
+            <!-- Price Accordion -->
+            <div class="border-t border-border py-4">
+              <button
+                type="button"
+                (click)="priceOpen.set(!priceOpen())"
+                [attr.aria-expanded]="priceOpen()"
+                class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
+              >
+                <span>Precio (B/.)</span>
+                <svg
+                  class="h-4 w-4 text-ink-secondary transition-transform"
+                  [class.rotate-180]="!priceOpen()"
+                  fill="none"
+                  viewBox="0 0 24 24"
+                  stroke="currentColor"
+                  stroke-width="2"
+                  aria-hidden="true"
+                >
+                  <path stroke-linecap="round" stroke-linejoin="round" d="m4.5 15.75 7.5-7.5 7.5 7.5" />
+                </svg>
+              </button>
+
+              @if (priceOpen()) {
+                <div class="mt-3 flex items-center gap-2">
+                  <div class="flex-1">
+                    <label for="min-price" class="sr-only">Precio mínimo B/.</label>
+                    <input
+                      id="min-price"
+                      name="minPrice"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      [(ngModel)]="minPricePab"
+                      placeholder="Mínimo"
+                      class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
+                    />
+                  </div>
+                  <span class="text-ink-muted">–</span>
+                  <div class="flex-1">
+                    <label for="max-price" class="sr-only">Precio máximo B/.</label>
+                    <input
+                      id="max-price"
+                      name="maxPrice"
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      [(ngModel)]="maxPricePab"
+                      placeholder="Máximo"
+                      class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
+                    />
+                  </div>
+                </div>
+              }
             </div>
 
             <!-- In Stock -->
-            <label class="flex cursor-pointer items-center gap-2.5 text-sm text-ink">
-              <input
-                type="checkbox"
-                name="inStockOnly"
-                [(ngModel)]="inStockOnly"
-                (ngModelChange)="applyFilters(1)"
-                class="h-4 w-4 rounded border-border-strong accent-denim"
-              />
-              <span>Solo prendas con stock indicativo</span>
-            </label>
+            <div class="border-t border-border pt-4">
+              <label class="flex cursor-pointer items-center gap-2.5 text-sm text-ink-secondary">
+                <input
+                  type="checkbox"
+                  name="inStockOnly"
+                  [(ngModel)]="inStockOnly"
+                  (ngModelChange)="applyFilters(1)"
+                  class="h-4 w-4 rounded border-border-strong accent-denim"
+                />
+                <span>Solo prendas disponibles</span>
+              </label>
+            </div>
 
-            <!-- Actions -->
-            <div class="flex flex-col gap-2 pt-2">
+            <!-- Apply Filters Button -->
+            <div class="pt-5">
               <button
                 type="submit"
-                class="w-full rounded-full bg-denim px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-denim-deep"
+                class="inline-flex w-full items-center justify-center gap-2 rounded-xl bg-denim px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-denim-deep"
               >
+                <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
+                  <path stroke-linecap="round" stroke-linejoin="round" d="M12 3c2.755 0 5.455.232 8.083.678.533.09.917.556.917 1.096v1.044a2.25 2.25 0 0 1-.659 1.591l-5.432 5.432a2.25 2.25 0 0 0-.659 1.591v2.927a2.25 2.25 0 0 1-1.244 2.013L9.75 21v-6.568a2.25 2.25 0 0 0-.659-1.591L3.659 7.409A2.25 2.25 0 0 1 3 5.818V4.774c0-.54.384-1.006.917-1.096A48.32 48.32 0 0 1 12 3Z" />
+                </svg>
                 Aplicar filtros
               </button>
-              @if (hasActiveFilters) {
-                <button
-                  type="button"
-                  (click)="clearFilters()"
-                  class="w-full rounded-full border border-border-strong bg-white px-4 py-2 text-sm font-medium text-ink-secondary hover:bg-cream-warm hover:text-denim"
-                >
-                  Limpiar filtros
-                </button>
-              }
             </div>
           </form>
         </aside>
 
         <!-- Product Grid Column -->
-        <section class="lg:col-span-9" aria-label="Resultados del catálogo">
+        <section aria-label="Resultados del catálogo">
+          <!-- Desktop Title + Count & Sort Bar -->
+          <div class="mb-6 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+            <div class="hidden lg:block">
+              <h1 class="text-3xl font-bold tracking-tight text-ink sm:text-[2.1rem]">
+                {{ activeCategoryName || 'Catálogo' }}
+              </h1>
+              <p class="mt-1 text-sm text-ink-secondary">
+                Explora nuestra colección y encuentra lo que buscas.
+              </p>
+            </div>
+
+            <div class="flex items-center justify-between gap-4 sm:justify-end">
+              <span class="text-sm text-ink-secondary">
+                @if (!loading() && !errorMessage()) {
+                  {{ total() }} {{ total() === 1 ? 'producto' : 'productos' }}
+                }
+              </span>
+
+              <div class="flex items-center gap-2">
+                <label for="sort-select" class="sr-only">Ordenar por</label>
+                <select
+                  id="sort-select"
+                  [(ngModel)]="sortBy"
+                  (ngModelChange)="applyFilters(1)"
+                  class="rounded-xl border border-border-strong bg-white px-3.5 py-2 text-sm font-medium text-ink focus:border-denim focus:outline-none"
+                >
+                  <option value="newest">Ordenar por: Más recientes</option>
+                  <option value="price_asc">Precio: menor a mayor (B/.)</option>
+                  <option value="price_desc">Precio: mayor a menor (B/.)</option>
+                  <option value="name_asc">Nombre: A – Z</option>
+                  <option value="name_desc">Nombre: Z – A</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           @if (loading()) {
-            <div class="grid grid-cols-2 gap-4 lg:grid-cols-3" aria-busy="true">
+            <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
               @for (item of [1, 2, 3, 4, 5, 6]; track item) {
-                <div class="overflow-hidden rounded-2xl border border-border bg-surface">
-                  <div class="aspect-[4/5] animate-pulse bg-cream-warm"></div>
-                  <div class="space-y-2 p-4">
+                <div class="overflow-hidden rounded-2xl border border-border bg-white">
+                  <div class="aspect-[4/3] animate-pulse bg-cream-warm"></div>
+                  <div class="space-y-2 p-5">
                     <div class="h-3 w-20 animate-pulse rounded bg-cream-warm"></div>
                     <div class="h-5 w-3/4 animate-pulse rounded bg-cream-warm"></div>
                     <div class="h-4 w-24 animate-pulse rounded bg-cream-warm"></div>
@@ -264,7 +419,7 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
               (action)="clearFilters()"
             />
           } @else {
-            <div class="grid grid-cols-2 gap-4 lg:grid-cols-3">
+            <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3">
               @for (product of products(); track product.id) {
                 <app-product-card [product]="product" />
               }
@@ -280,7 +435,7 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
                   type="button"
                   [disabled]="page() <= 1"
                   (click)="goToPage(page() - 1)"
-                  class="rounded-full border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-denim transition-colors hover:bg-cream-warm disabled:cursor-not-allowed disabled:opacity-40"
+                  class="rounded-full border border-border-strong bg-white px-4 py-2 text-sm font-medium text-denim transition-colors hover:bg-cream-warm disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   ← Anterior
                 </button>
@@ -291,7 +446,7 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
                   type="button"
                   [disabled]="page() >= totalPages()"
                   (click)="goToPage(page() + 1)"
-                  class="rounded-full border border-border-strong bg-surface px-4 py-2 text-sm font-medium text-denim transition-colors hover:bg-cream-warm disabled:cursor-not-allowed disabled:opacity-40"
+                  class="rounded-full border border-border-strong bg-white px-4 py-2 text-sm font-medium text-denim transition-colors hover:bg-cream-warm disabled:cursor-not-allowed disabled:opacity-40"
                 >
                   Siguiente →
                 </button>
@@ -305,7 +460,21 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
 })
 export class CatalogPageComponent implements OnInit, OnDestroy {
   readonly commonSizes = ['28', '30', '32', '34', '36', 'S', 'M', 'L', 'XL'];
+  readonly colorSwatches: ColorSwatchOption[] = [
+    { label: 'Azul Índigo', value: 'Azul Índigo', hex: '#162d4c' },
+    { label: 'Azul Medio', value: 'Azul Medio', hex: '#3b6496' },
+    { label: 'Celeste', value: 'Celeste', hex: '#7ca2cc' },
+    { label: 'Negro', value: 'Negro', hex: '#1f242d' },
+    { label: 'Arena', value: 'Arena', hex: '#e7d4b5' },
+  ];
+
   readonly mobileFiltersOpen = signal(false);
+  readonly catOpen = signal(true);
+  readonly sizeOpen = signal(true);
+  readonly colorOpen = signal(true);
+  readonly priceOpen = signal(true);
+  readonly customColorOpen = signal(false);
+
   readonly loading = signal(true);
   readonly errorMessage = signal<string | null>(null);
   readonly categories = signal<CategorySummary[]>([]);
@@ -350,6 +519,10 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
     );
   }
 
+  isPresetColor(val: string): boolean {
+    return this.colorSwatches.some((s) => s.value.toLowerCase() === val.toLowerCase());
+  }
+
   ngOnInit(): void {
     this.catalogApi.listCategories({ page: 1, page_size: 50 }).subscribe({
       next: (res) => this.categories.set(res.items),
@@ -389,6 +562,12 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
     this.applyFilters(1);
   }
 
+  toggleColorSwatch(selectedColor: string): void {
+    this.color =
+      this.color.toLowerCase() === selectedColor.toLowerCase() ? '' : selectedColor;
+    this.applyFilters(1);
+  }
+
   applyFilters(targetPage = 1): void {
     this.mobileFiltersOpen.set(false);
     const queryParams: Record<string, string | null> = {
@@ -418,6 +597,7 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
     this.maxPricePab = '';
     this.inStockOnly = false;
     this.sortBy = 'newest';
+    this.customColorOpen.set(false);
     this.applyFilters(1);
   }
 
