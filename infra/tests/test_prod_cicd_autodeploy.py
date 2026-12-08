@@ -703,3 +703,87 @@ exit 1
         text=True,
     )
     assert curl_log.is_file() and "releases/latest/download" in curl_log.read_text(encoding="utf-8")
+
+
+def test_deploy_prod_recreates_hermes_when_hermes_profile_approved(tmp_path: Path) -> None:
+    """Cuando APPROVED_PROFILES incluye hermes, deploy_prod_from_registry.sh fuerza recreación de hermes_init/hermes."""
+    script = REPO_ROOT / "infra" / "scripts" / "deploy_prod_from_registry.sh"
+    backup_dir = tmp_path / "backups" / "lacasadeljean-prod" / "20261202T000000Z"
+    backup_dir.mkdir(parents=True)
+    (backup_dir / "SHA256SUMS").write_text("dummy\n", encoding="utf-8")
+
+    rel_ok = tmp_path / "rel_ok"
+    _make_release_bundle(rel_ok, "sha-222222222222", "2" * 40, "2")
+
+    hermes_env = _make_prod_env(
+        tmp_path / "hermes.env",
+        mode=0o600,
+        extra=(
+            "HERMES_MCP_SHARED_SECRET=super_secret_mcp_token_value\n"
+            "MCP_ACTOR_ASSERTION_SECRET=super_secret_actor_assertion_value\n"
+            "MCP_APPROVAL_SIGNING_SECRET=super_secret_approval_signing_value\n"
+            "TELEGRAM_BOT_TOKEN=123456789:ABCDEFGH_test_bot_token_value\n"
+            "TELEGRAM_ALLOWED_USERS=5934098780\n"
+        ),
+    )
+
+    bin_dir = tmp_path / "bin_hermes"
+    bin_dir.mkdir()
+    compose_events = tmp_path / "hermes_events.log"
+    mock_docker = bin_dir / "docker"
+    mock_docker.write_text(
+        f"""#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == "pull" ]]; then
+  exit 0
+elif [[ "$1" == "image" && "$2" == "inspect" ]]; then
+  echo "${{@: -1}}"
+elif [[ "$1" == "compose" ]]; then
+  shift
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      -f|-p|--env-file) shift 2 ;;
+      --profile) shift 2 ;;
+      *) break ;;
+    esac
+  done
+  if [[ "$1" == "up" || "$1" == "exec" ]]; then
+    echo "$*" >> '{compose_events}'
+  elif [[ "$1" == "ps" ]]; then
+    echo "cid_mock"
+  fi
+elif [[ "$1" == "inspect" ]]; then
+  echo "healthy"
+fi
+""",
+        encoding="utf-8",
+    )
+    mock_docker.chmod(mock_docker.stat().st_mode | stat.S_IEXEC)
+
+    mock_smoke = tmp_path / "smoke_ok.sh"
+    mock_smoke.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    mock_smoke.chmod(mock_smoke.stat().st_mode | stat.S_IEXEC)
+
+    mock_backup = tmp_path / "backup_ok.sh"
+    mock_backup.write_text("#!/usr/bin/env bash\nexit 0\n", encoding="utf-8")
+    mock_backup.chmod(mock_backup.stat().st_mode | stat.S_IEXEC)
+
+    env = os.environ.copy()
+    env.update(
+        {
+            "ENABLE_AUTO_DEPLOY": "true",
+            "APPROVED_PROFILES": "mcp,hermes",
+            "BACKUP_ROOT": str(tmp_path / "backups"),
+            "STATE_DIR": str(tmp_path / "state"),
+            "LOCK_FILE": str(tmp_path / "deploy.lock"),
+            "RELEASE_DIR": str(rel_ok),
+            "DOCKER_BIN": str(mock_docker),
+            "SMOKE_SCRIPT": str(mock_smoke),
+            "BACKUP_SCRIPT": str(mock_backup),
+        }
+    )
+
+    res = subprocess.run(["bash", str(script), str(hermes_env)], env=env, capture_output=True, text=True)
+    assert res.returncode == 0, f"stderr: {res.stderr}\nstdout: {res.stdout}"
+    events_text = compose_events.read_text(encoding="utf-8")
+    assert "up -d --no-build --force-recreate hermes_init hermes" in events_text
