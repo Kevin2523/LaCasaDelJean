@@ -794,7 +794,7 @@ def test_post_gateway_admission_activar_superadmin_dm_and_fail_closed() -> None:
         session_key=f"telegram:dm:{ALLOWED_USER_A}",
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "private", "chat_id": ALLOWED_USER_A},
-        text="ACTIVAR SUPERADMIN",
+        text="ACTIVAR SUPERADMIN.",
     )
     assert ok is not None and ok["action"] == "handled"
     assert "https://lacasadeljean.mena.date/superadmin/activar?token=abc123tokenvalue" in ok["reply"]

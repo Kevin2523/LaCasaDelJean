@@ -28,6 +28,7 @@ COMPOSE_FILE="${COMPOSE_FILE:-${REPO_ROOT}/docker-compose.yml}"
 PROD_COMPOSE_FILE="${PROD_COMPOSE_FILE:-${REPO_ROOT}/docker-compose.prod.yml}"
 ENV_FILE="${1:-${ENV_FILE:-${REPO_ROOT}/infra/env/prod.env}}"
 DOCKER_BIN="${DOCKER_BIN:-docker}"
+GIT_BIN="${GIT_BIN:-git}"
 GH_BIN="${GH_BIN:-gh}"
 CURL_BIN="${CURL_BIN:-curl}"
 PYTHON_BIN="${PYTHON_BIN:-python3}"
@@ -37,6 +38,7 @@ BACKUP_SCRIPT="${BACKUP_SCRIPT:-${SCRIPT_DIR}/backup_stack.sh}"
 ENABLE_AUTO_DEPLOY="${ENABLE_AUTO_DEPLOY:-false}"
 REQUIRE_BACKUP_CHECK="${REQUIRE_BACKUP_CHECK:-true}"
 PRE_DEPLOY_BACKUP="${PRE_DEPLOY_BACKUP:-true}"
+SYNC_REPO_ON_DEPLOY="${SYNC_REPO_ON_DEPLOY:-true}"
 APPROVED_PROFILES="${APPROVED_PROFILES:-}"
 RELEASE_DIR="${RELEASE_DIR:-}"
 GITHUB_REPO="${GITHUB_REPO:-Kevin2523/LaCasaDelJean}"
@@ -457,11 +459,19 @@ if [[ -f "${CURRENT_STATE_FILE}" ]]; then
   CUR_API="$(read_env_var_from_file "${CURRENT_STATE_FILE}" API_IMAGE '')"
   CUR_WEB="$(read_env_var_from_file "${CURRENT_STATE_FILE}" WEB_IMAGE '')"
   CUR_MCP="$(read_env_var_from_file "${CURRENT_STATE_FILE}" MCP_IMAGE '')"
+  CUR_SHA="$(read_env_var_from_file "${CURRENT_STATE_FILE}" RELEASE_SHA '')"
   CUR_PROFILES="$(read_env_var_from_file "${CURRENT_STATE_FILE}" APPROVED_PROFILES '')"
-  if [[ "${CUR_API}" == "${NEW_API_IMAGE}" && "${CUR_WEB}" == "${NEW_WEB_IMAGE}" && "${CUR_MCP}" == "${NEW_MCP_IMAGE}" && "${CUR_PROFILES}" == "${NORMALIZED_APPROVED_PROFILES}" ]]; then
-    log "Sin cambios de digest ni perfiles (${NEW_API_IMAGE}); stack PROD al día."
+  if [[ "${CUR_API}" == "${NEW_API_IMAGE}" && "${CUR_WEB}" == "${NEW_WEB_IMAGE}" && "${CUR_MCP}" == "${NEW_MCP_IMAGE}" && "${CUR_SHA}" == "${NEW_RELEASE_SHA}" && "${CUR_PROFILES}" == "${NORMALIZED_APPROVED_PROFILES}" ]]; then
+    log "Sin cambios de digest, SHA ni perfiles (${NEW_API_IMAGE}); stack PROD al día."
     exit 0
   fi
+fi
+
+if [[ -z "${RELEASE_DIR}" && "${SYNC_REPO_ON_DEPLOY}" == "true" && -d "${REPO_ROOT}/.git" && -n "${NEW_RELEASE_SHA:-}" ]] && command -v "${GIT_BIN}" >/dev/null 2>&1; then
+  log "Sincronizando checkout PROD (${REPO_ROOT}) al commit verificado ${NEW_RELEASE_SHA}..."
+  "${GIT_BIN}" -C "${REPO_ROOT}" fetch --depth=1 origin "${NEW_RELEASE_SHA}" \
+    || "${GIT_BIN}" -C "${REPO_ROOT}" fetch origin main
+  "${GIT_BIN}" -C "${REPO_ROOT}" checkout --force "${NEW_RELEASE_SHA}"
 fi
 
 log "Descargando y verificando digests inmutables: api=${NEW_API_IMAGE}, web=${NEW_WEB_IMAGE}"
@@ -511,6 +521,13 @@ rollback_previous() {
 
 if ! API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_MCP_IMAGE}" compose_cmd up -d --no-build --remove-orphans; then
   rollback_previous
+fi
+
+if has_approved_profile hermes; then
+  log "Recreando hermes_init/hermes para cargar plugin y configuración actualizados..."
+  if ! API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_MCP_IMAGE}" compose_cmd up -d --no-build --force-recreate hermes_init hermes; then
+    rollback_previous
+  fi
 fi
 
 if ! wait_for_api_healthy; then
