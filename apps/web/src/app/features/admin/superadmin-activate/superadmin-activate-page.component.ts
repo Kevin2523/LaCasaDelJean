@@ -28,8 +28,29 @@ import { AuthService } from '../../../core/services/auth.service';
             Definir contraseña de propietario
           </h1>
           <p class="mt-1 text-sm text-ink-secondary">
-            Ingresa el token de un solo uso recibido por mensaje directo (DM) en Telegram y elige tu contraseña personal.
+            Solicita tu enlace de un solo uso por Telegram o pega el token recibido para definir tu contraseña personal.
           </p>
+
+          @if (!successMessage()) {
+            <div class="mt-4 rounded-xl border border-denim/20 bg-denim-soft/50 p-3.5">
+              <p class="text-xs font-medium text-denim">
+                Paso 1: Enviar enlace de un solo uso al Telegram del propietario
+              </p>
+              <button
+                type="button"
+                (click)="requestTelegramLink()"
+                [disabled]="requestingLink()"
+                class="mt-2.5 w-full rounded-xl border border-denim bg-white px-4 py-2.5 text-sm font-semibold text-denim transition-colors hover:bg-denim hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+              >
+                {{ requestingLink() ? 'Enviando por Telegram...' : 'Enviarme enlace por Telegram' }}
+              </button>
+              @if (linkSentMessage()) {
+                <p role="status" class="mt-2 text-xs font-medium text-emerald-800">
+                  {{ linkSentMessage() }}
+                </p>
+              }
+            </div>
+          }
 
           @if (successMessage()) {
             <div
@@ -141,6 +162,8 @@ export class SuperAdminActivatePageComponent implements OnInit {
   token = '';
   password = '';
   confirmPassword = '';
+  readonly requestingLink = signal(false);
+  readonly linkSentMessage = signal<string | null>(null);
   readonly submitting = signal(false);
   readonly errorMessage = signal<string | null>(null);
   readonly successMessage = signal<string | null>(null);
@@ -157,6 +180,22 @@ export class SuperAdminActivatePageComponent implements OnInit {
     if (queryToken) {
       this.token = queryToken;
     }
+  }
+
+  requestTelegramLink(): void {
+    this.requestingLink.set(true);
+    this.errorMessage.set(null);
+    this.linkSentMessage.set(null);
+    this.auth.requestSuperAdminTelegramLink().subscribe({
+      next: (res) => {
+        this.requestingLink.set(false);
+        this.linkSentMessage.set(res.message);
+      },
+      error: (err: unknown) => {
+        this.requestingLink.set(false);
+        this.errorMessage.set(this.adminApi.extractErrorMessage(err));
+      },
+    });
   }
 
   onSubmit(): void {

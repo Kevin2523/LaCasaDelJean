@@ -21,6 +21,7 @@ from app.schemas.auth import (
     LoginResponse,
     SuperAdminActivationConsumeRequest,
     SuperAdminActivationConsumeResponse,
+    SuperAdminTelegramDispatchResponse,
 )
 from app.services import auth as auth_service
 from app.services.errors import UnauthorizedError
@@ -129,6 +130,24 @@ def me(
     if actor.user_id is None:
         raise UnauthorizedError("Usuario no autenticado.")
     return auth_service.get_user_profile(db, actor.user_id)
+
+
+@router.post("/superadmin/request-telegram-link", response_model=SuperAdminTelegramDispatchResponse)
+def request_superadmin_telegram_link(
+    request: Request,
+    request_id: str | None = Depends(get_request_id),
+    settings: Settings = Depends(get_app_settings),
+    db: Session = Depends(get_db),
+) -> SuperAdminTelegramDispatchResponse:
+    """Issue a one-time activation link and deliver it strictly to the configured owner Telegram ID."""
+    forwarded_for = request.headers.get("X-Forwarded-For", "").split(",")[0].strip()
+    ip_address = forwarded_for or (request.client.host if request.client else None)
+    return auth_service.dispatch_superadmin_activation_via_telegram(
+        db,
+        ip_address=ip_address,
+        request_id=request_id,
+        settings=settings,
+    )
 
 
 @router.post("/superadmin/activate", response_model=SuperAdminActivationConsumeResponse)
