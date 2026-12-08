@@ -78,6 +78,13 @@ export class AuthService {
       );
   }
 
+  requestSuperAdminTelegramLink(): Observable<{ ok: boolean; message: string }> {
+    return this.http.post<{ ok: boolean; message: string }>(
+      `${this.baseUrl}/api/v1/auth/superadmin/request-telegram-link`,
+      {}
+    );
+  }
+
   activateSuperAdmin(
     token: string,
     password: string

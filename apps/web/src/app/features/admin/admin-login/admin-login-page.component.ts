@@ -130,7 +130,7 @@ import { AuthService } from '../../../core/services/auth.service';
 
           @if (isSuperAdminPortal) {
             <div class="mt-5 border-t border-border pt-4 text-center text-xs text-ink-secondary">
-              ¿Primera activación? Envía <code class="font-mono font-semibold text-denim">ACTIVAR SUPERADMIN</code> por DM al bot de Telegram y abre tu enlace en
+              ¿Primera activación? Solicita tu enlace por Telegram en
               <a routerLink="/superadmin/activar" class="font-semibold text-denim hover:underline">
                 /superadmin/activar
               </a>.

@@ -57,3 +57,10 @@ class RateLimitError(DomainError):
 
     code = "RATE_LIMITED"
     status_code = 429
+
+
+class ServiceUnavailableError(DomainError):
+    """Raised when a required external delivery channel is unavailable or unconfigured."""
+
+    code = "SERVICE_UNAVAILABLE"
+    status_code = 503
