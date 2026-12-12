@@ -546,6 +546,16 @@ if ! API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_
   rollback_previous
 fi
 
+log "Asegurando permisos de escritura en /app/storage/media para appuser (100:101)..."
+if ! API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_MCP_IMAGE}" compose_cmd exec -T -u 0:0 api sh -c 'mkdir -p /app/storage/media/products && chown -R 100:101 /app/storage/media'; then
+  log "No se pudieron asegurar permisos de /app/storage/media."
+  rollback_previous
+fi
+if ! API_IMAGE="${NEW_API_IMAGE}" WEB_IMAGE="${NEW_WEB_IMAGE}" MCP_IMAGE="${NEW_MCP_IMAGE}" compose_cmd exec -T api test -w /app/storage/media; then
+  log "/app/storage/media no es escribible por appuser tras ajustar permisos."
+  rollback_previous
+fi
+
 if ! run_smoke_gate; then
   log "Smoke check de PROD falló."
   rollback_previous

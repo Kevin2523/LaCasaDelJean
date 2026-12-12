@@ -1046,6 +1046,106 @@ async def _run_nb530_category_fallback_and_safe_retry(env_stack) -> None:
                 assert idem_rec.status == "failed"
 
 
+def test_mcp_create_complete_product_photo_500_archives_and_blocks_duplicate(env_stack) -> None:
+    """Reproduce PROD 500 on /images/upload after /products/complete:
+    archives partial product in PostgreSQL, keeps idempotency pending, and returns IDEMPOTENCY_RECONCILIATION_REQUIRED."""
+    asyncio.run(_run_photo_500_archives_and_blocks_duplicate(env_stack))
+
+
+async def _run_photo_500_archives_and_blocks_duplicate(env_stack) -> None:
+    from app.models.catalog import Product  # type: ignore[import-not-found]
+    from app.models.mcp import MCPIdempotencyRecord  # type: ignore[import-not-found]
+
+    build_mcp_app = env_stack["build_mcp_app"]
+    base_transport: httpx.AsyncBaseTransport = env_stack["api_transport"]
+    session_factory = env_stack["session_factory"]
+
+    class FailUpload500Transport(httpx.AsyncBaseTransport):
+        def __init__(self, inner: httpx.AsyncBaseTransport) -> None:
+            self._inner = inner
+
+        async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
+            if request.method == "POST" and request.url.path.endswith("/images/upload"):
+                return httpx.Response(500, json={"detail": "Internal Server Error"})
+            return await self._inner.handle_async_request(request)
+
+    img = Image.new("RGB", (60, 80), color=(220, 220, 230))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    valid_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    mcp_app = build_mcp_app(custom_transport=FailUpload500Transport(base_transport))
+    async with mcp_app.router.lifespan_context(mcp_app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=mcp_app),
+            base_url="http://mcp.internal",
+        ) as client:
+            nb_variants = [
+                {
+                    "sku": "LDJ-NB530-500-42",
+                    "size": "42",
+                    "color": "Blanco y plateado",
+                    "color_hex": None,
+                    "barcode": None,
+                    "initial_stock": 1,
+                }
+            ]
+            nb_scoped = {
+                "category_id": None,
+                "sku": "LDJ-NB530-500",
+                "name": "New Balance 530",
+                "slug": "new-balance-530-500-test",
+                "description": None,
+                "amount_pab": "50.00",
+                "compare_at_pab": None,
+                "variants": nb_variants,
+                "publication_status": "published",
+                "image_b64_sha256": hashlib.sha256(valid_b64.encode("utf-8")).hexdigest(),
+            }
+            res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "create_complete_product",
+                        "arguments": {
+                            "category_id": None,
+                            "category_name": "zapatillas",
+                            "sku": "LDJ-NB530-500",
+                            "name": "New Balance 530",
+                            "slug": "new-balance-530-500-test",
+                            "amount_pab": "50.00",
+                            "variants": nb_variants,
+                            "publication_status": "published",
+                            "image_base64": valid_b64,
+                            "filename": "nb530.jpg",
+                            "content_type": "image/jpeg",
+                            "idempotency_key": "idem-nb530-500-1",
+                            "approval_proof": sign_approval_proof(
+                                telegram_user_id=100001,
+                                action="create_complete_product",
+                                payload=nb_scoped,
+                                secret=APPROVAL_SECRET,
+                            ),
+                        },
+                    },
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert res["ok"] is False
+            assert res["error"]["code"] == "IDEMPOTENCY_RECONCILIATION_REQUIRED"
+
+            with session_factory() as db:
+                prod = db.scalar(select(Product).where(Product.sku == "LDJ-NB530-500"))
+                assert prod is not None
+                assert prod.publication_status == "archived"
+                idem_rec = db.scalar(
+                    select(MCPIdempotencyRecord).where(MCPIdempotencyRecord.idempotency_key == "idem-nb530-500-1")
+                )
+                assert idem_rec is not None
+                assert idem_rec.status == "pending"
+
+
 def test_mcp_service_has_zero_database_imports() -> None:
     """Guarantee services/mcp/app never imports SQLAlchemy, psycopg, or DB drivers."""
     forbidden = {"sqlalchemy", "psycopg", "psycopg2", "asyncpg", "sqlite3"}
