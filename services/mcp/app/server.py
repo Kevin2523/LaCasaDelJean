@@ -707,30 +707,30 @@ def create_mcp_app(
             def _verify_complete_product_detail(detail: dict[str, Any]) -> None:
                 if not detail.get("id"):
                     raise FastAPIError(
+                        422,
                         "POST_WRITE_VERIFICATION_FAILED",
                         "El producto creado no devolvió un identificador válido.",
-                        status_code=422,
                     )
                 if detail.get("publication_status") != publication_status:
                     raise FastAPIError(
+                        422,
                         "POST_WRITE_VERIFICATION_FAILED",
                         "El estado de publicación final no coincide con el solicitado.",
-                        status_code=422,
                     )
                 current_price = detail.get("current_price") or {}
                 try:
                     actual_amount = Decimal(str(current_price.get("amount_pab")))
                 except (InvalidOperation, TypeError) as exc:
                     raise FastAPIError(
+                        422,
                         "POST_WRITE_VERIFICATION_FAILED",
                         "No se pudo verificar el precio guardado del producto.",
-                        status_code=422,
                     ) from exc
                 if actual_amount != Decimal(norm_amount):
                     raise FastAPIError(
+                        422,
                         "POST_WRITE_VERIFICATION_FAILED",
                         "El precio guardado no coincide con el solicitado.",
-                        status_code=422,
                     )
                 actual_variants = {
                     str(v.get("sku")): v
@@ -741,27 +741,34 @@ def create_mcp_app(
                     v_out = actual_variants.get(expected_v["sku"])
                     if v_out is None:
                         raise FastAPIError(
+                            422,
                             "POST_WRITE_VERIFICATION_FAILED",
                             "Falta una variante esperada tras crear el producto.",
-                            status_code=422,
                         )
-                    if int(v_out.get("stock_on_hand", -1)) != int(expected_v["initial_stock"]):
+                    stock_obj = v_out.get("stock")
+                    if isinstance(stock_obj, dict) and stock_obj.get("quantity") is not None:
+                        actual_stock = int(stock_obj["quantity"])
+                    elif v_out.get("stock_on_hand") is not None:
+                        actual_stock = int(v_out["stock_on_hand"])
+                    else:
+                        actual_stock = 0
+                    if actual_stock != int(expected_v["initial_stock"]):
                         raise FastAPIError(
+                            422,
                             "POST_WRITE_VERIFICATION_FAILED",
                             "El stock inicial guardado no coincide con el solicitado.",
-                            status_code=422,
                         )
                     if publication_status == "published" and v_out.get("publication_status") != "published":
                         raise FastAPIError(
+                            422,
                             "POST_WRITE_VERIFICATION_FAILED",
                             "Una variante no quedó publicada como se solicitó.",
-                            status_code=422,
                         )
                 if image_base64 and not (detail.get("images") or []):
                     raise FastAPIError(
+                        422,
                         "POST_WRITE_VERIFICATION_FAILED",
                         "La foto del producto no quedó asociada tras la creación.",
-                        status_code=422,
                     )
 
             async def _do_complete() -> dict[str, Any]:

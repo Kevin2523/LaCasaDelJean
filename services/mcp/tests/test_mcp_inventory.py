@@ -225,6 +225,7 @@ async def test_mcp_contracts_rbac_approval_exif_and_durable_replay_after_restart
             tool_names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
             assert tool_names == {
                 "search_products",
+                "list_categories",
                 "get_product_detail",
                 "get_variant_stock",
                 "create_product_draft",
@@ -999,7 +1000,7 @@ async def _run_nb530_category_fallback_and_safe_retry(env_stack) -> None:
             assert Decimal(str(data["current_price"]["amount_pab"])) == Decimal("50.00")
             assert len(data["variants"]) == 1
             assert data["variants"][0]["size"] == "42"
-            assert data["variants"][0]["stock_on_hand"] == 1
+            assert data["variants"][0]["stock"]["quantity"] == 1
             assert data["variants"][0]["publication_status"] == "published"
             assert len(data["images"]) == 1
 
