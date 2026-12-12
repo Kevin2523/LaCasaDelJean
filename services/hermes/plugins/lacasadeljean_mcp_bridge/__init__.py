@@ -24,6 +24,7 @@ import base64
 import json
 import os
 import re
+import threading
 import unicodedata
 import uuid
 from typing import Any
@@ -67,6 +68,13 @@ _CONFIRM_CANCEL_RE = re.compile(
 
 _BARE_CONFIRM_CANCEL_RE = re.compile(
     r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)(?:\s+.*)?$",
+    re.IGNORECASE,
+)
+
+_PROP_CODE_RE = re.compile(r"\bprop_(?:[a-fA-F0-9]+|\.{3}|…)", re.IGNORECASE)
+_CONFIRMATION_HALLUCINATION_RE = re.compile(
+    r"(?:\bprop_(?:[a-fA-F0-9]+|\.{3}|…)|c[oó]digo de confirmaci[oó]n|no gener[oó] un c[oó]digo|"
+    r"omiti[oó] el identificador|identificador necesario para confirmar|esa respuesta no publica el producto)",
     re.IGNORECASE,
 )
 
@@ -319,7 +327,7 @@ def _validate_dm_source(source: dict[str, Any], verified_uid: int) -> None:
         )
 
 
-def build_hooks_and_handlers(
+def build_plugin_components(
     *,
     config: BridgeConfig | None = None,
     session_registry: SessionActorRegistry | None = None,
@@ -329,12 +337,14 @@ def build_hooks_and_handlers(
     commons_provider: CommonsImageSearchProvider | None = None,
     transport: Any = None,
     clock: Any = None,
-) -> tuple[Any, Any, Any, Any, dict[str, Any]]:
-    """Construct official v0.23.4 hook callbacks and model-exposed tool handlers."""
+) -> tuple[Any, Any, Any, Any, Any, dict[str, Any]]:
+    """Construct official v0.23.4 hook callbacks (including transform_llm_output) and tool handlers."""
     registry = session_registry if session_registry is not None else SESSION_ACTORS
     approvals = approval_store if approval_store is not None else APPROVAL_STORE
     staged_registry = staged_photos if staged_photos is not None else STAGED_PHOTOS
     commons = commons_provider if commons_provider is not None else COMMONS_SEARCH
+    preview_lock = threading.Lock()
+    unpresented_previews: dict[tuple[int, str], str] = {}
 
     def _cfg() -> BridgeConfig:
         return config if config is not None else BridgeConfig.from_env()
@@ -569,13 +579,15 @@ def build_hooks_and_handlers(
                 return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
 
             dm_session = _stable_dm_session(uid)
+            with preview_lock:
+                unpresented_previews.pop((uid, dm_session), None)
             if proposal_id is None:
                 try:
                     latest = wf.latest_pending_for_session(
                         telegram_user_id=uid, session_id=dm_session, now=_now()
                     )
                 except WorkflowError as exc:
-                    return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
+                    return {"action": "handled", "reply": f"⛔ {exc.message}"}
                 if latest is None:
                     last_prop = wf.latest_proposal_for_session(
                         telegram_user_id=uid, session_id=dm_session, now=_now()
@@ -597,7 +609,8 @@ def build_hooks_and_handlers(
                         now=_now(),
                     )
                 except WorkflowError as exc:
-                    return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
+                    reply = f"⛔ {exc.message}" if match is None else f"⛔ [{exc.code}] {exc.message}"
+                    return {"action": "handled", "reply": reply}
                 return {
                     "action": "handled",
                     "reply": "De acuerdo, no hice ningún cambio.",
@@ -618,7 +631,8 @@ def build_hooks_and_handlers(
                     now=_now(),
                 )
             except WorkflowError as exc:
-                return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
+                reply = f"⛔ {exc.message}" if match is None else f"⛔ [{exc.code}] {exc.message}"
+                return {"action": "handled", "reply": reply}
 
             if not result.get("ok"):
                 return {
@@ -902,6 +916,9 @@ def build_hooks_and_handlers(
                 ensure_ascii=False,
             )
 
+        with preview_lock:
+            unpresented_previews[(uid, effective_session)] = prop.preview_text
+
         return json.dumps(
             {
                 "ok": True,
@@ -967,22 +984,96 @@ def build_hooks_and_handlers(
             )
         return json.dumps({"ok": True, "candidates": candidates}, ensure_ascii=False)
 
+    def on_transform_llm_output(
+        response_text: str = "",
+        session_id: str = "",
+        platform: str = "",
+        **kwargs: Any,
+    ) -> str | None:
+        """Official v0.23.4 transform_llm_output hook: deliver previews deterministically."""
+        plat = str(platform or "").strip().lower()
+        if plat and plat != "telegram":
+            return None
+
+        conversation_id = str(kwargs.get("conversation_id") or kwargs.get("session_key") or "")
+        task_id = str(kwargs.get("task_id") or "")
+        uid = registry.resolve(session_id, conversation_id, task_id)
+        if uid is not None:
+            dm_session = _stable_dm_session(uid)
+            with preview_lock:
+                pending_preview = unpresented_previews.pop((uid, dm_session), None)
+            if pending_preview is not None:
+                return pending_preview
+            if response_text and _CONFIRMATION_HALLUCINATION_RE.search(response_text):
+                try:
+                    latest = wf.latest_pending_for_session(
+                        telegram_user_id=uid,
+                        session_id=dm_session,
+                        now=_now(),
+                    )
+                except WorkflowError:
+                    latest = None
+                if latest is not None:
+                    return latest.preview_text
+                return _PROP_CODE_RE.sub("referencia interna", response_text)
+        elif response_text and _PROP_CODE_RE.search(response_text):
+            return _PROP_CODE_RE.sub("referencia interna", response_text)
+        return None
+
     handlers: dict[str, Any] = {name: _make_read_handler(name) for name in READ_ONLY_TOOLS}
     handlers[IMAGE_SEARCH_TOOL_NAME] = _image_search_handler
     handlers[PROPOSAL_TOOL_NAME] = _propose_handler
-    return on_post_gateway_admission, on_pre_llm_call, on_pre_tool_call, on_session_end, handlers
+    return (
+        on_post_gateway_admission,
+        on_pre_llm_call,
+        on_pre_tool_call,
+        on_session_end,
+        on_transform_llm_output,
+        handlers,
+    )
+
+
+def build_hooks_and_handlers(
+    *,
+    config: BridgeConfig | None = None,
+    session_registry: SessionActorRegistry | None = None,
+    approval_store: TrustedApprovalStore | None = None,
+    workflow_manager: ProposalWorkflowManager | None = None,
+    staged_photos: StagedPhotoRegistry | None = None,
+    commons_provider: CommonsImageSearchProvider | None = None,
+    transport: Any = None,
+    clock: Any = None,
+) -> tuple[Any, Any, Any, Any, dict[str, Any]]:
+    """Construct official v0.23.4 hook callbacks (5-tuple) and model-exposed tool handlers."""
+    post_adm, pre_llm, pre_tool, on_end, _, handlers = build_plugin_components(
+        config=config,
+        session_registry=session_registry,
+        approval_store=approval_store,
+        workflow_manager=workflow_manager,
+        staged_photos=staged_photos,
+        commons_provider=commons_provider,
+        transport=transport,
+        clock=clock,
+    )
+    return post_adm, pre_llm, pre_tool, on_end, handlers
 
 
 def register(ctx: Any) -> None:
     """Register hooks and read/proposal tools with Hermes Agent v0.23.4."""
-    on_post_gateway_admission, on_pre_llm_call, on_pre_tool_call, on_session_end, handlers = (
-        build_hooks_and_handlers()
-    )
+    (
+        on_post_gateway_admission,
+        on_pre_llm_call,
+        on_pre_tool_call,
+        on_session_end,
+        on_transform_llm_output,
+        handlers,
+    ) = build_plugin_components()
 
     ctx.register_hook("post_gateway_admission", on_post_gateway_admission)
     ctx.register_hook("pre_llm_call", on_pre_llm_call)
     ctx.register_hook("pre_tool_call", on_pre_tool_call)
     ctx.register_hook("on_session_end", on_session_end)
+    ctx.register_hook("transform_llm_output", on_transform_llm_output)
 
     for tool_name, schema in TOOL_SCHEMAS.items():
         ctx.register_tool(
