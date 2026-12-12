@@ -73,6 +73,7 @@ class IdempotencyCompleteRequest(ApiModel):
     actor_user_id: uuid.UUID
     action: str = Field(min_length=1, max_length=64)
     idempotency_key: str = Field(min_length=1, max_length=128)
+    status: Literal["completed", "failed"] = "completed"
     response_status: int
     response_body: dict[str, Any]
 
@@ -242,7 +243,7 @@ def complete_mcp_idempotency(
         )
     )
     if record is not None:
-        record.status = "completed"
+        record.status = payload.status
         record.response_status = payload.response_status
         record.response_body = payload.response_body
         record.updated_at = utcnow()

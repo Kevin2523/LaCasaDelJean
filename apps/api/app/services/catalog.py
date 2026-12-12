@@ -712,6 +712,61 @@ def archive_product(
     return get_product_admin(session, product.id)
 
 
+def _resolve_or_create_default_category(
+    session: Session,
+    *,
+    category_id: uuid.UUID | None,
+    category_slug: str | None = None,
+    category_name: str | None = None,
+    actor_user_id: uuid.UUID | None = None,
+    request_id: str | None = None,
+) -> uuid.UUID:
+    """Resolve explicit category_id or match/create a safe default category when omitted."""
+    if category_id is not None:
+        return category_id
+
+    slug_clean = (category_slug or "").strip().lower()
+    if slug_clean:
+        cat = session.scalar(select(Category).where(Category.slug == slug_clean))
+        if cat is not None:
+            return cat.id
+
+    name_clean = (category_name or "").strip()
+    if name_clean:
+        cat = session.scalar(select(Category).where(func.lower(Category.name) == name_clean.lower()))
+        if cat is not None:
+            return cat.id
+
+    # If a single or default 'general' category exists, reuse it; otherwise pick the first active category.
+    general = session.scalar(select(Category).where(Category.slug == "general"))
+    if general is not None:
+        return general.id
+
+    first_active = session.scalar(
+        select(Category)
+        .where(Category.is_active.is_(True))
+        .order_by(Category.display_order.asc(), Category.created_at.asc())
+        .limit(1)
+    )
+    if first_active is not None:
+        return first_active.id
+
+    # Database has no categories yet (e.g. fresh PROD): create a deterministic 'General' category.
+    created = create_category(
+        session,
+        CategoryCreate(
+            name="General",
+            slug="general",
+            description="Categoría general de catálogo.",
+            display_order=0,
+            is_active=True,
+        ),
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+    )
+    return created.id
+
+
 def create_complete_product(
     session: Session,
     payload: CompleteProductCreate,
@@ -724,10 +779,19 @@ def create_complete_product(
     from app.schemas.inventory import StockMovementCreate
     from app.services import inventory as inventory_service
 
+    resolved_category_id = _resolve_or_create_default_category(
+        session,
+        category_id=payload.category_id,
+        category_slug=payload.category_slug,
+        category_name=payload.category_name,
+        actor_user_id=actor_user_id,
+        request_id=request_id,
+    )
+
     product_detail = create_product(
         session,
         ProductCreate(
-            category_id=payload.category_id,
+            category_id=resolved_category_id,
             sku=payload.sku,
             name=payload.name,
             slug=payload.slug,

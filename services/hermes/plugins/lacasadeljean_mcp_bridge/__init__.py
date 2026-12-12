@@ -47,7 +47,7 @@ from .media import (
     prepare_original_photo,
 )
 from .security import READ_ONLY_TOOLS, WRITE_TOOLS, BridgeSecurityError
-from .workflows import ProposalWorkflowManager, WorkflowError
+from .workflows import ProposalWorkflowManager, WorkflowError, _is_uncertain_mcp_result
 
 # Module-level registries (reset on restart -> fail-closed until fresh gateway/pre_llm_call).
 SESSION_ACTORS = SessionActorRegistry()
@@ -135,6 +135,18 @@ _ACTIVATE_SUPERADMIN_RE = re.compile(
 )
 
 TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
+    "list_categories": {
+        "name": "list_categories",
+        "description": "Listar las categorías activas del catálogo (solo lectura).",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "search": {"type": "string"},
+                "page": {"type": "integer", "default": 1},
+                "page_size": {"type": "integer", "default": 50},
+            },
+        },
+    },
     "search_products": {
         "name": "search_products",
         "description": "Buscar productos en el catálogo de inventario (solo lectura).",
@@ -597,6 +609,37 @@ def build_plugin_components(
                             "action": "handled",
                             "reply": "La vista previa anterior ya expiró. Pídeme el cambio de nuevo si todavía quieres hacerlo.",
                         }
+                    if last_prop is not None and last_prop.status == "failed":
+                        if last_prop.metadata.get("failure_kind") == "uncertain":
+                            if verb in ("CANCELAR", "CANCEL"):
+                                try:
+                                    wf.cancel_proposal(
+                                        proposal_id=last_prop.proposal_id,
+                                        telegram_user_id=uid,
+                                        session_id=dm_session,
+                                        now=_now(),
+                                    )
+                                except WorkflowError:
+                                    pass
+                                return {
+                                    "action": "handled",
+                                    "reply": "De acuerdo, cancelé la solicitud pendiente. Cuando quieras, revisamos el inventario.",
+                                }
+                            return {
+                                "action": "handled",
+                                "reply": (
+                                    "El intento anterior tuvo un resultado incierto y no puedo reintentarlo "
+                                    "automáticamente para evitar duplicados. Pídeme que revise el inventario "
+                                    "primero o responde «No, cancela» para descartarlo."
+                                ),
+                            }
+                        return {
+                            "action": "handled",
+                            "reply": (
+                                "No hay ningún cambio pendiente porque el intento anterior no se pudo "
+                                "completar y no se guardó ningún cambio. Pídeme el cambio de nuevo si quieres intentarlo."
+                            ),
+                        }
                     return {"action": "handled", "reply": "No hay ningún cambio pendiente. Cuéntame qué quieres hacer."}
                 proposal_id = latest.proposal_id
 
@@ -634,7 +677,12 @@ def build_plugin_components(
                 reply = f"⛔ {exc.message}" if match is None else f"⛔ [{exc.code}] {exc.message}"
                 return {"action": "handled", "reply": reply}
 
-            if not result.get("ok"):
+            if not result.get("ok") or _is_uncertain_mcp_result(result):
+                if _is_uncertain_mcp_result(result):
+                    return {
+                        "action": "handled",
+                        "reply": "No pude confirmar si el cambio se guardó. Revisaré el inventario antes de volver a intentarlo para evitar duplicados.",
+                    }
                 return {
                     "action": "handled",
                     "reply": "No pude completar el cambio. Revisaré el inventario antes de volver a intentarlo para evitar duplicados.",
