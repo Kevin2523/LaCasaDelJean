@@ -113,6 +113,7 @@ class SimulatedFastAPIBackend:
                 "publication_status": "draft",
                 "amount_pab": "39.99",
                 "photos": [],
+                "images": [],
             }
         }
         self.stock: dict[str, int] = {"var-32": 10}
@@ -198,15 +199,25 @@ class SimulatedFastAPIBackend:
             if user["role"] != "admin":
                 return httpx.Response(403, json={"detail": "RBAC: solo admin puede crear/publicar productos completos"})
             pid = f"prod-{len(self.products) + 1}"
+            pub_status = body.get("publication_status", "draft")
+            norm_variants = []
+            for idx, v in enumerate(body.get("variants", []), start=1):
+                v_copy = dict(v)
+                v_copy.setdefault("id", f"{pid}-v{idx}")
+                v_copy.setdefault("stock_on_hand", int(v_copy.get("initial_stock", 0)))
+                v_copy.setdefault("publication_status", pub_status)
+                norm_variants.append(v_copy)
             self.products[pid] = {
                 "id": pid,
                 "sku": body["sku"],
                 "slug": body["slug"],
                 "name": body["name"],
-                "publication_status": body.get("publication_status", "draft"),
+                "publication_status": pub_status,
                 "amount_pab": str(body.get("amount_pab", "0.00")),
-                "variants": body.get("variants", []),
+                "current_price": {"amount_pab": str(body.get("amount_pab", "0.00")), "currency": "PAB"},
+                "variants": norm_variants,
                 "photos": [],
+                "images": [],
             }
             self.audit_log.append(
                 {"actor": user["id"], "role": user["role"], "action": "create_complete_product", "product_id": pid}
@@ -218,6 +229,10 @@ class SimulatedFastAPIBackend:
                 return httpx.Response(403, json={"detail": "RBAC: solo admin puede cambiar estado de publicación"})
             pid = path.split("/")[-1]
             self.products[pid]["publication_status"] = body["publication_status"]
+            if body["publication_status"] == "published":
+                for v in self.products[pid].get("variants", []):
+                    if v.get("publication_status") == "draft":
+                        v["publication_status"] = "published"
             self.audit_log.append(
                 {"actor": user["id"], "role": user["role"], "action": "set_product_publication_status", "product_id": pid}
             )
@@ -225,8 +240,9 @@ class SimulatedFastAPIBackend:
 
         if path.startswith("/api/v1/admin/products/") and path.endswith("/images/upload") and method == "POST":
             pid = path.split("/")[-3]
-            photo_rec = {"id": f"img-{len(self.products[pid]['photos']) + 1}"}
+            photo_rec = {"id": f"img-{len(self.products[pid]['photos']) + 1}", "is_primary": True}
             self.products[pid]["photos"].append(photo_rec)
+            self.products[pid]["images"].append(photo_rec)
             self.audit_log.append(
                 {"actor": user["id"], "role": user["role"], "action": "attach_product_photo", "product_id": pid}
             )
@@ -1393,5 +1409,106 @@ def test_deterministic_preview_overrides_hallucinated_model_output_and_handles_e
     assert err_resp["action"] == "handled"
     assert "No pude completar el cambio" in err_resp["reply"]
     assert "[" not in err_resp["reply"] and "prop_" not in err_resp["reply"].lower()
+
+
+def test_uncertain_failure_on_nb530_confirm_preserves_safe_exit_and_prevents_blind_retry(
+    tmp_path: Path,
+) -> None:
+    """Uncertain MCP error (e.g. IDEMPOTENCY_RECONCILIATION_REQUIRED) on NB 530 + photo + 'Sí, hazlo'
+    instructs operator to check inventory, does not lose the proposal on repeated 'hazlo',
+    and allows safe cancellation via 'No, cancela' without exposing technical details.
+    """
+    calls: list[dict[str, Any]] = []
+
+    def uncertain_mcp(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        calls.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "isError": False,
+                    "structuredContent": {
+                        "ok": False,
+                        "error": {
+                            "code": "IDEMPOTENCY_RECONCILIATION_REQUIRED",
+                            "message": "Resultado ambiguo tras intentar la escritura HTTP.",
+                        },
+                    },
+                },
+            },
+        )
+
+    cache_dir = tmp_path / "cache" / "images"
+    cache_dir.mkdir(parents=True)
+    raw_bytes = base64.b64decode(_make_sample_jpeg_b64(480, 360))
+    img_path = cache_dir / "nb530.jpg"
+    img_path.write_bytes(raw_bytes)
+    data_url = "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
+
+    reg = SessionActorRegistry()
+    approvals = TrustedApprovalStore()
+    wf = ProposalWorkflowManager(config=_make_bridge_config(), approval_store=approvals, default_ttl_seconds=120)
+    staged = StagedPhotoRegistry(allowed_roots=(cache_dir,))
+    post_adm, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=_make_bridge_config(),
+        session_registry=reg,
+        approval_store=approvals,
+        workflow_manager=wf,
+        staged_photos=staged,
+        transport=httpx.MockTransport(uncertain_mcp),
+    )
+
+    admin_uuid = "550e8400-e29b-41d4-a716-446655440099"
+    session_key = f"agent:main:telegram:dm:{ADMIN_TG_ID}"
+    source = {"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"}
+
+    user_msg = [
+        {"type": "text", "text": f"[Image attached at: {img_path}]\nSube New Balance 530 talla 42 $50 stock 1"},
+        {"type": "image_url", "image_url": {"url": data_url}},
+    ]
+    assert pre_llm(session_id=admin_uuid, user_message=user_msg, platform="telegram", sender_id=ADMIN_TG_ID) is None
+
+    prop = json.loads(
+        handlers[PROPOSAL_TOOL_NAME](
+            {
+                "action": "create_complete_product",
+                "arguments": {
+                    "category_id": "zapatillas",
+                    "name": "New Balance 530",
+                    "amount_pab": 50,
+                    "variants": [{"size": "42", "color": "Blanco y plateado con detalles azul marino", "initial_stock": 1}],
+                    "publication_status": "published",
+                },
+                "source_modality": "photo",
+                "photo_choice": "pillow_optimize",
+                "staged_attachment_id": "latest",
+            },
+            task_id=admin_uuid,
+        )
+    )
+    assert prop["ok"] is True
+
+    # 1. First "Sí, hazlo" hits uncertain error -> clear message, no technical codes
+    r1 = post_adm(session_key=session_key, platform="telegram", source=source, text="Sí, hazlo")
+    assert r1["action"] == "handled"
+    assert "No pude confirmar si el cambio se guardó" in r1["reply"]
+    assert "IDEMPOTENCY" not in r1["reply"]
+    assert len(calls) == 1
+
+    # 2. Repeating "hazlo" does NOT blindly retry and does NOT say "No hay ningún cambio pendiente"
+    r2 = post_adm(session_key=session_key, platform="telegram", source=source, text="hazlo")
+    assert r2["action"] == "handled"
+    assert "resultado incierto" in r2["reply"].lower()
+    assert "No hay ningún cambio pendiente" not in r2["reply"]
+    assert len(calls) == 1
+
+    # 3. Safe exit via "No, cancela"
+    r3 = post_adm(session_key=session_key, platform="telegram", source=source, text="No, cancela")
+    assert r3["action"] == "handled"
+    assert "cancelé" in r3["reply"].lower()
+
 
 

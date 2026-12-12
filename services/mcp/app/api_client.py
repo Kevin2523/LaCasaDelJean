@@ -196,6 +196,7 @@ class FastAPIClient:
         idempotency_key: str,
         response_status: int,
         response_body: dict[str, Any],
+        status: str = "completed",
         request_id: str | None = None,
     ) -> None:
         headers = {"X-Internal-MCP-Token": self._settings.hermes_mcp_shared_secret}
@@ -208,6 +209,7 @@ class FastAPIClient:
                     "actor_user_id": actor_user_id,
                     "action": action,
                     "idempotency_key": idempotency_key,
+                    "status": status,
                     "response_status": response_status,
                     "response_body": response_body,
                 },
@@ -279,6 +281,27 @@ class FastAPIClient:
         if resp.status_code >= 400:
             raise self._parse_error(resp)
         return resp.json()
+
+    async def list_categories(
+        self,
+        *,
+        bearer_token: str,
+        request_id: str | None = None,
+        search: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
+        return await self._request(
+            "GET",
+            "/api/v1/categories",
+            bearer_token=bearer_token,
+            request_id=request_id,
+            params={
+                "search": search,
+                "page": page,
+                "page_size": page_size,
+            },
+        )
 
     async def search_products(
         self,

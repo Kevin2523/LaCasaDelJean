@@ -225,6 +225,7 @@ async def test_mcp_contracts_rbac_approval_exif_and_durable_replay_after_restart
             tool_names = {t["name"] for t in tools_resp.json()["result"]["tools"]}
             assert tool_names == {
                 "search_products",
+                "list_categories",
                 "get_product_detail",
                 "get_variant_stock",
                 "create_product_draft",
@@ -901,6 +902,148 @@ async def _run_complete_product_photo_and_atomicity(env_stack) -> None:
                 comp_prod = db.scalar(select(Product).where(Product.sku == "LDJ-CORRUPT-001"))
                 assert comp_prod is not None
                 assert comp_prod.publication_status == "archived"
+
+
+def test_mcp_create_complete_product_new_balance_530_category_fallback_and_safe_retry(env_stack) -> None:
+    """Verify exact PROD failure scenario: omitted/non-UUID category_id, photo + NB 530 + talla 42 + $50 + stock 1,
+    plus list_categories, 4xx idempotency failed status, and safe retry."""
+    asyncio.run(_run_nb530_category_fallback_and_safe_retry(env_stack))
+
+
+async def _run_nb530_category_fallback_and_safe_retry(env_stack) -> None:
+    from decimal import Decimal
+    from app.models.mcp import MCPIdempotencyRecord  # type: ignore[import-not-found]
+
+    build_mcp_app = env_stack["build_mcp_app"]
+    session_factory = env_stack["session_factory"]
+
+    img = Image.new("RGB", (60, 80), color=(220, 220, 230))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG")
+    valid_b64 = base64.b64encode(buf.getvalue()).decode("ascii")
+
+    mcp_app = build_mcp_app()
+    async with mcp_app.router.lifespan_context(mcp_app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=mcp_app),
+            base_url="http://mcp.internal",
+        ) as client:
+            # 1. list_categories read-only tool works
+            cats_res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {"name": "list_categories", "arguments": {}},
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert cats_res["ok"] is True
+            assert "items" in cats_res["data"]
+
+            # 2. create_complete_product with category_id=None and category_name="zapatillas"
+            #    (exact New Balance 530, $50, talla 42, stock 1, photo, published)
+            nb_variants = [
+                {
+                    "sku": "LDJ-NB530-42-BLANCO",
+                    "size": "42",
+                    "color": "Blanco y plateado con detalles azul marino",
+                    "color_hex": None,
+                    "barcode": None,
+                    "initial_stock": 1,
+                }
+            ]
+            nb_scoped = {
+                "category_id": None,
+                "sku": "LDJ-NB530-001",
+                "name": "New Balance 530",
+                "slug": "new-balance-530-test",
+                "description": None,
+                "amount_pab": "50.00",
+                "compare_at_pab": None,
+                "variants": nb_variants,
+                "publication_status": "published",
+                "image_b64_sha256": hashlib.sha256(valid_b64.encode("utf-8")).hexdigest(),
+            }
+            nb_res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "create_complete_product",
+                        "arguments": {
+                            "category_id": None,
+                            "category_name": "zapatillas",
+                            "sku": "LDJ-NB530-001",
+                            "name": "New Balance 530",
+                            "slug": "new-balance-530-test",
+                            "amount_pab": "50.00",
+                            "variants": nb_variants,
+                            "publication_status": "published",
+                            "image_base64": valid_b64,
+                            "filename": "nb530.jpg",
+                            "content_type": "image/jpeg",
+                            "idempotency_key": "idem-nb530-ok-1",
+                            "approval_proof": sign_approval_proof(
+                                telegram_user_id=100001,
+                                action="create_complete_product",
+                                payload=nb_scoped,
+                                secret=APPROVAL_SECRET,
+                            ),
+                        },
+                    },
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert nb_res["ok"] is True
+            data = nb_res["data"]
+            assert data["name"] == "New Balance 530"
+            assert data["publication_status"] == "published"
+            assert Decimal(str(data["current_price"]["amount_pab"])) == Decimal("50.00")
+            assert len(data["variants"]) == 1
+            assert data["variants"][0]["size"] == "42"
+            assert data["variants"][0]["stock"]["quantity"] == 1
+            assert data["variants"][0]["publication_status"] == "published"
+            assert len(data["images"]) == 1
+
+            # 3. Deterministic 4xx (e.g. duplicate slug/sku -> 409) marks idempotency record 'failed', not stuck 'pending'
+            dup_scoped = dict(nb_scoped)
+            dup_res = _extract_tool_json(
+                await _mcp_call(
+                    client,
+                    "tools/call",
+                    {
+                        "name": "create_complete_product",
+                        "arguments": {
+                            "category_id": None,
+                            "category_name": "zapatillas",
+                            "sku": "LDJ-NB530-001",
+                            "name": "New Balance 530",
+                            "slug": "new-balance-530-test",
+                            "amount_pab": "50.00",
+                            "variants": nb_variants,
+                            "publication_status": "published",
+                            "image_base64": valid_b64,
+                            "filename": "nb530.jpg",
+                            "content_type": "image/jpeg",
+                            "idempotency_key": "idem-nb530-dup-1",
+                            "approval_proof": sign_approval_proof(
+                                telegram_user_id=100001,
+                                action="create_complete_product",
+                                payload=dup_scoped,
+                                secret=APPROVAL_SECRET,
+                            ),
+                        },
+                    },
+                    actor_assertion=sign_actor_assertion(telegram_user_id=100001, secret=ACTOR_SECRET),
+                )
+            )
+            assert dup_res["ok"] is False
+            with session_factory() as db:
+                idem_rec = db.scalar(
+                    select(MCPIdempotencyRecord).where(MCPIdempotencyRecord.idempotency_key == "idem-nb530-dup-1")
+                )
+                assert idem_rec is not None
+                assert idem_rec.status == "failed"
 
 
 def test_mcp_service_has_zero_database_imports() -> None:

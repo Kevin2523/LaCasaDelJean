@@ -189,6 +189,18 @@ def create_mcp_app(
                     "Error interno ambiguo tras intentar la escritura HTTP; la clave permanece en estado pending para evitar duplicados.",
                     details={"idempotency_key": key, "upstream_status": exc.status_code},
                 )
+            try:
+                await api_client.complete_idempotency(
+                    actor_user_id=actor_user_id,
+                    action=action,
+                    idempotency_key=key,
+                    status="failed",
+                    response_status=exc.status_code,
+                    response_body={"code": exc.code, "message": exc.message},
+                    request_id=request_id,
+                )
+            except Exception:
+                pass
             raise
 
         await api_client.complete_idempotency(
@@ -212,6 +224,36 @@ def create_mcp_app(
     # -----------------------------------------------------------------------
     # Read-only tools (cannot mutate state; no approval_proof required)
     # -----------------------------------------------------------------------
+
+    @mcp.tool()
+    async def list_categories(
+        search: str | None = None,
+        page: int = 1,
+        page_size: int = 50,
+    ) -> dict[str, Any]:
+        """List active catalog categories (read-only)."""
+        try:
+            _, token, _, req_id = await _resolve_actor_and_token()
+            data = await api_client.list_categories(
+                bearer_token=token,
+                request_id=req_id,
+                search=search,
+                page=page,
+                page_size=page_size,
+            )
+            await api_client.emit_service_log(
+                source="mcp",
+                level="INFO",
+                event_type="mcp_read_executed",
+                message="Lectura MCP list_categories ejecutada.",
+                request_id=req_id,
+                details={"tool": "list_categories"},
+            )
+            return {"ok": True, "data": data}
+        except SecurityError as exc:
+            return _format_error(exc.code, exc.message)
+        except FastAPIError as exc:
+            return _format_error(exc.code, exc.message, exc.details)
 
     @mcp.tool()
     async def search_products(
@@ -578,7 +620,6 @@ def create_mcp_app(
 
     @mcp.tool()
     async def create_complete_product(
-        category_id: str,
         sku: str,
         name: str,
         slug: str,
@@ -586,6 +627,9 @@ def create_mcp_app(
         variants: list[dict[str, Any]],
         idempotency_key: str,
         approval_proof: str,
+        category_id: str | None = None,
+        category_name: str | None = None,
+        category_slug: str | None = None,
         description: str | None = None,
         compare_at_pab: str | None = None,
         publication_status: Literal["draft", "published"] = "draft",
@@ -660,28 +704,111 @@ def create_mcp_app(
                 request_id=req_id,
             )
 
+            def _verify_complete_product_detail(detail: dict[str, Any]) -> None:
+                if not detail.get("id"):
+                    raise FastAPIError(
+                        422,
+                        "POST_WRITE_VERIFICATION_FAILED",
+                        "El producto creado no devolvió un identificador válido.",
+                    )
+                if detail.get("publication_status") != publication_status:
+                    raise FastAPIError(
+                        422,
+                        "POST_WRITE_VERIFICATION_FAILED",
+                        "El estado de publicación final no coincide con el solicitado.",
+                    )
+                current_price = detail.get("current_price") or {}
+                try:
+                    actual_amount = Decimal(str(current_price.get("amount_pab")))
+                except (InvalidOperation, TypeError) as exc:
+                    raise FastAPIError(
+                        422,
+                        "POST_WRITE_VERIFICATION_FAILED",
+                        "No se pudo verificar el precio guardado del producto.",
+                    ) from exc
+                if actual_amount != Decimal(norm_amount):
+                    raise FastAPIError(
+                        422,
+                        "POST_WRITE_VERIFICATION_FAILED",
+                        "El precio guardado no coincide con el solicitado.",
+                    )
+                actual_variants = {
+                    str(v.get("sku")): v
+                    for v in (detail.get("variants") or [])
+                    if isinstance(v, dict) and v.get("sku") is not None
+                }
+                for expected_v in norm_variants:
+                    v_out = actual_variants.get(expected_v["sku"])
+                    if v_out is None:
+                        raise FastAPIError(
+                            422,
+                            "POST_WRITE_VERIFICATION_FAILED",
+                            "Falta una variante esperada tras crear el producto.",
+                        )
+                    stock_obj = v_out.get("stock")
+                    if isinstance(stock_obj, dict) and stock_obj.get("quantity") is not None:
+                        actual_stock = int(stock_obj["quantity"])
+                    elif v_out.get("stock_on_hand") is not None:
+                        actual_stock = int(v_out["stock_on_hand"])
+                    else:
+                        actual_stock = 0
+                    if actual_stock != int(expected_v["initial_stock"]):
+                        raise FastAPIError(
+                            422,
+                            "POST_WRITE_VERIFICATION_FAILED",
+                            "El stock inicial guardado no coincide con el solicitado.",
+                        )
+                    if publication_status == "published" and v_out.get("publication_status") != "published":
+                        raise FastAPIError(
+                            422,
+                            "POST_WRITE_VERIFICATION_FAILED",
+                            "Una variante no quedó publicada como se solicitó.",
+                        )
+                if image_base64 and not (detail.get("images") or []):
+                    raise FastAPIError(
+                        422,
+                        "POST_WRITE_VERIFICATION_FAILED",
+                        "La foto del producto no quedó asociada tras la creación.",
+                    )
+
             async def _do_complete() -> dict[str, Any]:
+                resolved_cat_id: str | None = None
+                resolved_cat_name = category_name
+                if category_id is not None and str(category_id).strip():
+                    raw_cat = str(category_id).strip()
+                    try:
+                        resolved_cat_id = str(uuid.UUID(raw_cat))
+                    except ValueError:
+                        resolved_cat_id = None
+                        if not resolved_cat_name:
+                            resolved_cat_name = raw_cat
+
+                initial_pub_status = "draft" if (image_base64 and publication_status == "published") else publication_status
+                create_payload: dict[str, Any] = {
+                    "category_id": resolved_cat_id,
+                    "category_name": resolved_cat_name,
+                    "category_slug": category_slug,
+                    "sku": sku,
+                    "name": name,
+                    "slug": slug,
+                    "description": description,
+                    "amount_pab": norm_amount,
+                    "compare_at_pab": norm_compare,
+                    "variants": norm_variants,
+                    "publication_status": initial_pub_status,
+                    "idempotency_key": idempotency_key,
+                }
                 created = await api_client.create_complete_product(
                     bearer_token=token,
-                    payload={
-                        "category_id": category_id,
-                        "sku": sku,
-                        "name": name,
-                        "slug": slug,
-                        "description": description,
-                        "amount_pab": norm_amount,
-                        "compare_at_pab": norm_compare,
-                        "variants": norm_variants,
-                        "publication_status": publication_status,
-                        "idempotency_key": idempotency_key,
-                    },
+                    payload=create_payload,
                     request_id=req_id,
                 )
-                if image_base64 and filename and content_type:
-                    try:
+                product_id_str = str(created["id"])
+                try:
+                    if image_base64 and filename and content_type:
                         await api_client.attach_product_photo(
                             bearer_token=token,
-                            product_id=str(created["id"]),
+                            product_id=product_id_str,
                             image_base64=image_base64,
                             filename=filename,
                             content_type=content_type,
@@ -689,25 +816,33 @@ def create_mcp_app(
                             display_order=0,
                             request_id=req_id,
                         )
-                    except Exception:
-                        # Compensación segura: si falla la subida de foto tras crear el producto,
-                        # archivarlo para no dejar un producto incompleto activo o publicado.
-                        try:
+                        if publication_status == "published":
                             await api_client.set_product_publication_status(
                                 bearer_token=token,
-                                product_id=str(created["id"]),
-                                publication_status="archived",
+                                product_id=product_id_str,
+                                publication_status="published",
                                 request_id=req_id,
                             )
-                        except Exception:
-                            pass
-                        raise
-                    created = await api_client.get_product_detail(
+                    detail = await api_client.get_product_detail(
                         bearer_token=token,
-                        product_id=str(created["id"]),
+                        product_id=product_id_str,
                         request_id=req_id,
                     )
-                return created
+                    _verify_complete_product_detail(detail)
+                    return detail
+                except Exception:
+                    # Compensación segura: si falla la subida de foto, publicación o verificación
+                    # tras crear el producto, archivarlo para no dejar un producto incompleto activo o publicado.
+                    try:
+                        await api_client.set_product_publication_status(
+                            bearer_token=token,
+                            product_id=product_id_str,
+                            publication_status="archived",
+                            request_id=req_id,
+                        )
+                    except Exception:
+                        pass
+                    raise
 
             return await _execute_idempotent_write(
                 actor_user_id=user_id,

@@ -18,6 +18,7 @@ MCP_AUDIENCE = "lacasadeljean-mcp"
 
 READ_ONLY_TOOLS: frozenset[str] = frozenset(
     {
+        "list_categories",
         "search_products",
         "get_product_detail",
         "get_variant_stock",
@@ -188,7 +189,7 @@ def build_scoped_payload(tool_name: str, arguments: dict[str, Any]) -> dict[str,
         ]
         image_b64 = arguments.get("image_base64")
         return {
-            "category_id": arguments["category_id"],
+            "category_id": arguments.get("category_id"),
             "sku": arguments["sku"],
             "name": arguments["name"],
             "slug": arguments["slug"],
