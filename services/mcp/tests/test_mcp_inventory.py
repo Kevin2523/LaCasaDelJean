@@ -911,6 +911,7 @@ def test_mcp_create_complete_product_new_balance_530_category_fallback_and_safe_
 
 
 async def _run_nb530_category_fallback_and_safe_retry(env_stack) -> None:
+    from decimal import Decimal
     from app.models.mcp import MCPIdempotencyRecord  # type: ignore[import-not-found]
 
     build_mcp_app = env_stack["build_mcp_app"]
