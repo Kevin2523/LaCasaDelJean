@@ -991,7 +991,7 @@ def test_mcp_timeout_through_gateway_confirmation_fails_cleanly() -> None:
         text="Sí, hazlo",
     )
     assert resp["action"] == "handled"
-    assert "No pude completar el cambio" in resp["reply"]
+    assert "No pude confirmar si el cambio se guardó" in resp["reply"]
 
 
 def test_post_gateway_admission_never_raises_fail_open_on_unexpected_error() -> None:
@@ -1509,6 +1509,178 @@ def test_uncertain_failure_on_nb530_confirm_preserves_safe_exit_and_prevents_bli
     r3 = post_adm(session_key=session_key, platform="telegram", source=source, text="No, cancela")
     assert r3["action"] == "handled"
     assert "cancelé" in r3["reply"].lower()
+
+
+def test_nb530_e2e_network_timeout_partial_write_archival_and_idempotency(tmp_path: Path) -> None:
+    """Reproduce real network/timeout failures across Hermes -> MCP -> FastAPI:
+    1) Hermes->MCP TimeoutException (MCP_TIMEOUT) is treated as uncertain (no blind retry).
+    2) MCP->FastAPI ReadTimeout during photo upload after product creation archives the partial product,
+       leaves idempotency pending, and replies with uncertain confirmation message.
+    3) Fresh proposal after cancelling publishes NB 530 with photo and stock=1 cleanly.
+    """
+    cache_dir = tmp_path / "cache" / "images"
+    cache_dir.mkdir(parents=True)
+    raw_bytes = base64.b64decode(_make_sample_jpeg_b64(480, 360))
+    img_path = cache_dir / "nb530_real.jpg"
+    img_path.write_bytes(raw_bytes)
+    data_url = "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
+
+    admin_uuid = "550e8400-e29b-41d4-a716-446655440099"
+    session_key = f"agent:main:telegram:dm:{ADMIN_TG_ID}"
+    source = {"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"}
+    user_msg = [
+        {"type": "text", "text": f"[Image attached at: {img_path}]\nSube New Balance 530 talla 42 $50 stock 1"},
+        {"type": "image_url", "image_url": {"url": data_url}},
+    ]
+
+    # Case 1: Hermes -> MCP TimeoutException -> MCP_TIMEOUT must be uncertain
+    def timeout_transport(_request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("simulated gateway->mcp timeout")
+
+    reg1 = SessionActorRegistry()
+    approvals1 = TrustedApprovalStore()
+    wf1 = ProposalWorkflowManager(config=_make_bridge_config(), approval_store=approvals1, default_ttl_seconds=120)
+    staged1 = StagedPhotoRegistry(allowed_roots=(cache_dir,))
+    post1, pre1, _, _, handlers1 = build_hooks_and_handlers(
+        config=_make_bridge_config(),
+        session_registry=reg1,
+        approval_store=approvals1,
+        workflow_manager=wf1,
+        staged_photos=staged1,
+        transport=httpx.MockTransport(timeout_transport),
+    )
+    assert pre1(session_id=admin_uuid, user_message=user_msg, platform="telegram", sender_id=ADMIN_TG_ID) is None
+    p1 = json.loads(
+        handlers1[PROPOSAL_TOOL_NAME](
+            {
+                "action": "create_complete_product",
+                "arguments": {
+                    "category_id": "zapatillas",
+                    "name": "New Balance 530",
+                    "amount_pab": 50,
+                    "variants": [{"size": "42", "color": "Blanco y plateado", "initial_stock": 1}],
+                    "publication_status": "published",
+                },
+                "source_modality": "photo",
+                "photo_choice": "pillow_optimize",
+                "staged_attachment_id": "latest",
+            },
+            task_id=admin_uuid,
+        )
+    )
+    assert p1["ok"] is True
+    r_timeout = post1(session_key=session_key, platform="telegram", source=source, text="si hazlo")
+    assert r_timeout["action"] == "handled"
+    assert "No pude confirmar si el cambio se guardó" in r_timeout["reply"]
+    r_retry = post1(session_key=session_key, platform="telegram", source=source, text="si hazlo")
+    assert "resultado incierto" in r_retry["reply"].lower()
+
+    # Case 2: MCP -> FastAPI ReadTimeout on /images/upload after /products/complete committed
+    backend = SimulatedFastAPIBackend()
+    fail_next_upload = {"active": True}
+
+    async def flaky_api_handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/images/upload") and fail_next_upload["active"]:
+            fail_next_upload["active"] = False
+            raise httpx.ReadTimeout("simulated api upload timeout", request=request)
+        return backend.handler(request)
+
+    mcp_dir = str(REPO_ROOT / "services" / "mcp")
+    if mcp_dir not in sys.path:
+        sys.path.insert(0, mcp_dir)
+    from app.config import MCPSettings  # type: ignore[import-not-found]
+    from app.server import create_mcp_app  # type: ignore[import-not-found]
+
+    mcp_app = create_mcp_app(
+        MCPSettings(
+            app_env="test",
+            api_internal_url="http://api.internal",
+            hermes_mcp_shared_secret=SHARED_SECRET,
+            mcp_actor_assertion_secret=ACTOR_SECRET,
+            mcp_approval_signing_secret=APPROVAL_SECRET,
+            mcp_actor_max_ttl_seconds=60,
+            mcp_approval_max_ttl_seconds=120,
+        ),
+        api_transport=httpx.MockTransport(flaky_api_handler),
+    )
+
+    with TestClient(mcp_app) as mcp_client:
+        reg2 = SessionActorRegistry()
+        approvals2 = TrustedApprovalStore()
+        wf2 = ProposalWorkflowManager(config=_make_bridge_config(), approval_store=approvals2, default_ttl_seconds=120)
+        staged2 = StagedPhotoRegistry(allowed_roots=(cache_dir,))
+        post2, pre2, _, _, handlers2 = build_hooks_and_handlers(
+            config=_make_bridge_config(),
+            session_registry=reg2,
+            approval_store=approvals2,
+            workflow_manager=wf2,
+            staged_photos=staged2,
+            transport=SyncASGITransport(mcp_client),
+        )
+        assert pre2(session_id=admin_uuid, user_message=user_msg, platform="telegram", sender_id=ADMIN_TG_ID) is None
+        p2 = json.loads(
+            handlers2[PROPOSAL_TOOL_NAME](
+                {
+                    "action": "create_complete_product",
+                    "arguments": {
+                        "category_id": "zapatillas",
+                        "name": "New Balance 530",
+                        "amount_pab": 50,
+                        "variants": [{"size": "42", "color": "Blanco y plateado", "initial_stock": 1}],
+                        "publication_status": "published",
+                    },
+                    "source_modality": "photo",
+                    "photo_choice": "pillow_optimize",
+                    "staged_attachment_id": "latest",
+                },
+                task_id=admin_uuid,
+            )
+        )
+        assert p2["ok"] is True
+
+        r_upload_timeout = post2(session_key=session_key, platform="telegram", source=source, text="si hazlo")
+        assert r_upload_timeout["action"] == "handled"
+        assert "No pude confirmar si el cambio se guardó" in r_upload_timeout["reply"]
+
+        # Partial NB 530 product was safely archived (0 published products), idempotency key remains pending
+        nb_partial = [p for p in backend.products.values() if p["name"] == "New Balance 530"]
+        assert len(nb_partial) == 1
+        assert nb_partial[0]["publication_status"] == "archived"
+        published_count = sum(1 for p in backend.products.values() if p["publication_status"] == "published")
+        assert published_count == 0
+        assert any(v["state"] == "pending" for v in backend.idempotency.values())
+
+        # Cancel and submit a fresh proposal -> succeeds and publishes NB 530 with photo
+        r_cancel = post2(session_key=session_key, platform="telegram", source=source, text="No, cancela")
+        assert "cancelé" in r_cancel["reply"].lower()
+
+        p3 = json.loads(
+            handlers2[PROPOSAL_TOOL_NAME](
+                {
+                    "action": "create_complete_product",
+                    "arguments": {
+                        "category_id": "zapatillas",
+                        "name": "New Balance 530",
+                        "amount_pab": 50,
+                        "variants": [{"size": "42", "color": "Blanco y plateado", "initial_stock": 1}],
+                        "publication_status": "published",
+                    },
+                    "source_modality": "photo",
+                    "photo_choice": "pillow_optimize",
+                    "staged_attachment_id": "latest",
+                },
+                task_id=admin_uuid,
+            )
+        )
+        assert p3["ok"] is True
+        r_ok = post2(session_key=session_key, platform="telegram", source=source, text="si hazlo")
+        assert r_ok["action"] == "handled"
+        assert "✅" in r_ok["reply"]
+        published = [p for p in backend.products.values() if p["publication_status"] == "published"]
+        assert len(published) == 1
+        assert published[0]["name"] == "New Balance 530"
+        assert len(published[0]["images"]) == 1
+
 
 
 
