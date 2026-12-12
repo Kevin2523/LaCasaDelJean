@@ -29,6 +29,7 @@ from services.hermes.plugins.lacasadeljean_mcp_bridge import (
     PROPOSAL_TOOL_NAME,
     TOOL_SCHEMAS,
     build_hooks_and_handlers,
+    build_plugin_components,
 )
 from services.hermes.plugins.lacasadeljean_mcp_bridge.bridge import (
     BridgeConfig,
@@ -1249,4 +1250,148 @@ def test_new_balance_530_photo_dialogue_natural_si_hazlo_executes_via_mcp(tmp_pa
         assert replay_resp["action"] == "handled"
         assert "No hay ningún cambio pendiente" in replay_resp["reply"]
         assert len(backend.products) == 2
+
+
+def test_deterministic_preview_overrides_hallucinated_model_output_and_handles_expiry_mcp_error_idempotency(
+    tmp_path: Path,
+) -> None:
+    """Even when the LLM ignores tool instructions and claims prop_... is missing, transform_llm_output
+    delivers the clean preview deterministically, and natural 'Sí, hazlo' handles execution, replay,
+    expiry, and MCP errors without exposing internal codes.
+    """
+    backend = SimulatedFastAPIBackend()
+    mcp_app = _make_mcp_app(backend)
+
+    cache_dir = tmp_path / "cache" / "images"
+    cache_dir.mkdir(parents=True)
+    raw_bytes = base64.b64decode(_make_sample_jpeg_b64(480, 360))
+    img_path = cache_dir / "nb530.jpg"
+    img_path.write_bytes(raw_bytes)
+    data_url = "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
+    now_box = [1_700_000_000.0]
+
+    with TestClient(mcp_app) as tc:
+        transport = SyncASGITransport(tc)
+        registry = SessionActorRegistry()
+        approvals = TrustedApprovalStore()
+        wf = ProposalWorkflowManager(config=_make_bridge_config(), approval_store=approvals, default_ttl_seconds=120)
+        staged = StagedPhotoRegistry(allowed_roots=(cache_dir,))
+        post_adm, pre_llm, pre_tool, _, transform_llm, handlers = build_plugin_components(
+            config=_make_bridge_config(),
+            session_registry=registry,
+            approval_store=approvals,
+            workflow_manager=wf,
+            staged_photos=staged,
+            transport=transport,
+            clock=lambda: now_box[0],
+        )
+
+        admin_uuid = "550e8400-e29b-41d4-a716-446655440099"
+        admin_session_key = f"agent:main:telegram:dm:{ADMIN_TG_ID}"
+        admin_source = {"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"}
+        operator_prompt = (
+            "Hola, quiero subir o publicar estas zapatillas New Balance, "
+            "el modelo 530 el precio $50 y talla 42, una sola en Stock"
+        )
+
+        assert post_adm(session_key=admin_session_key, platform="telegram", source=admin_source, text=operator_prompt) is None
+        user_msg = [
+            {"type": "text", "text": f"[Image attached at: {img_path}]\n{operator_prompt}"},
+            {"type": "image_url", "image_url": {"url": data_url}},
+        ]
+        assert pre_llm(session_id=admin_uuid, user_message=user_msg, platform="telegram", sender_id=ADMIN_TG_ID) is None
+        assert pre_tool(PROPOSAL_TOOL_NAME, {"action": "create_complete_product", "arguments": {}}, task_id=admin_uuid) is None
+        prop_raw = handlers[PROPOSAL_TOOL_NAME](
+            {
+                "action": "create_complete_product",
+                "arguments": {
+                    "category_id": "cat-tenis",
+                    "name": "New Balance 530",
+                    "amount_pab": 50,
+                    "variants": [{"size": "42", "color": "Blanco y plateado con detalles azul marino", "initial_stock": 1}],
+                    "publication_status": "published",
+                },
+                "source_modality": "photo",
+                "photo_choice": "pillow_optimize",
+                "staged_attachment_id": "latest",
+            },
+            task_id=admin_uuid,
+        )
+        assert json.loads(prop_raw)["ok"] is True
+
+        # Exact hallucinated LLM output observed in PROD screenshot
+        failed_model_reply = (
+            "Las New Balance 530 siguen sin publicarse. El catálogo no muestra el producto y, "
+            "al preparar la propuesta con la foto que acabas de enviar, el sistema volvió a omitir "
+            "el identificador prop_... necesario para confirmar.\n\n"
+            "Aunque la vista previa diga «Sí, hazlo», esa respuesta no publica el producto. "
+            "No necesitas reenviar la foto: el problema es que el sistema no generó un código de confirmación."
+        )
+        delivered = transform_llm(response_text=failed_model_reply, session_id=admin_uuid, platform="telegram")
+        assert delivered is not None
+        assert "¿Agrego New Balance 530 al inventario?" in delivered
+        assert "Responde de forma natural, por ejemplo: «Sí, hazlo» o «No, cancela»." in delivered
+        assert "prop_" not in delivered.lower()
+        assert "no generó un código" not in delivered.lower()
+        assert "no publica el producto" not in delivered.lower()
+
+        # Even in a subsequent turn while pending, if the model repeats the hallucination, it is overridden
+        delivered_again = transform_llm(response_text=failed_model_reply, session_id=admin_uuid, platform="telegram")
+        assert delivered_again == delivered
+
+        # Natural confirmation executes once via MCP without internal codes
+        confirm_resp = post_adm(session_key=admin_session_key, platform="telegram", source=admin_source, text="Sí, hazlo")
+        assert confirm_resp["action"] == "handled"
+        assert confirm_resp["reply"] == "✅ Listo, guardé el cambio en el inventario."
+        assert len(backend.products) == 2
+
+        # Replay is idempotent
+        replay_resp = post_adm(session_key=admin_session_key, platform="telegram", source=admin_source, text="Sí, hazlo")
+        assert replay_resp["action"] == "handled"
+        assert "No hay ningún cambio pendiente" in replay_resp["reply"]
+        assert len(backend.products) == 2
+
+        # Expiry handling without internal codes
+        handlers[PROPOSAL_TOOL_NAME](
+            {
+                "action": "record_stock_movement",
+                "arguments": {"variant_id": "var-32", "direction": "out", "movement_type": "sale", "quantity": 1},
+            },
+            task_id=admin_uuid,
+        )
+        now_box[0] += 130.0
+        exp_resp = post_adm(session_key=admin_session_key, platform="telegram", source=admin_source, text="Sí, hazlo")
+        assert exp_resp["action"] == "handled"
+        assert "expiró" in exp_resp["reply"].lower()
+        assert "[" not in exp_resp["reply"] and "prop_" not in exp_resp["reply"].lower()
+
+    # MCP error handling without internal codes
+    def error_mcp(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": "1", "result": {"isError": True, "content": [{"type": "text", "text": "DB down"}]}},
+        )
+
+    reg_err = SessionActorRegistry()
+    post_err, pre_err, _, _, _, h_err = build_plugin_components(
+        config=_make_bridge_config(),
+        session_registry=reg_err,
+        approval_store=TrustedApprovalStore(),
+        transport=httpx.MockTransport(error_mcp),
+    )
+    assert pre_err(session_id="err-sess", platform="telegram", sender_id=ADMIN_TG_ID) is None
+    h_err[PROPOSAL_TOOL_NAME](
+        {"action": "record_stock_movement", "arguments": {"variant_id": "var-32", "direction": "out", "movement_type": "sale", "quantity": 1}},
+        task_id="err-sess",
+    )
+    err_resp = post_err(
+        session_key=f"agent:main:telegram:dm:{ADMIN_TG_ID}",
+        platform="telegram",
+        source={"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"},
+        text="Sí, hazlo",
+    )
+    assert err_resp["action"] == "handled"
+    assert "No pude completar el cambio" in err_resp["reply"]
+    assert "[" not in err_resp["reply"] and "prop_" not in err_resp["reply"].lower()
+
 

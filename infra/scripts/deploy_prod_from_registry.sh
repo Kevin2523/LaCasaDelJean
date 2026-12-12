@@ -469,9 +469,9 @@ fi
 
 if [[ -z "${RELEASE_DIR}" && "${SYNC_REPO_ON_DEPLOY}" == "true" && -d "${REPO_ROOT}/.git" && -n "${NEW_RELEASE_SHA:-}" ]] && command -v "${GIT_BIN}" >/dev/null 2>&1; then
   log "Sincronizando checkout PROD (${REPO_ROOT}) al commit verificado ${NEW_RELEASE_SHA}..."
-  "${GIT_BIN}" -C "${REPO_ROOT}" fetch --depth=1 origin "${NEW_RELEASE_SHA}" \
-    || "${GIT_BIN}" -C "${REPO_ROOT}" fetch origin main
-  "${GIT_BIN}" -C "${REPO_ROOT}" checkout --force "${NEW_RELEASE_SHA}"
+  "${GIT_BIN}" -c "safe.directory=${REPO_ROOT}" -C "${REPO_ROOT}" fetch --depth=1 origin "${NEW_RELEASE_SHA}" \
+    || "${GIT_BIN}" -c "safe.directory=${REPO_ROOT}" -C "${REPO_ROOT}" fetch origin main
+  "${GIT_BIN}" -c "safe.directory=${REPO_ROOT}" -C "${REPO_ROOT}" checkout --force "${NEW_RELEASE_SHA}"
 fi
 
 log "Descargando y verificando digests inmutables: api=${NEW_API_IMAGE}, web=${NEW_WEB_IMAGE}"
