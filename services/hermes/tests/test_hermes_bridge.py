@@ -150,6 +150,7 @@ def test_plugin_manifest_and_register_ctx_official_v0234() -> None:
         "pre_llm_call",
         "pre_tool_call",
         "on_session_end",
+        "transform_llm_output",
     }
     assert set(registered_tools.keys()) == set(TOOL_SCHEMAS.keys())
 

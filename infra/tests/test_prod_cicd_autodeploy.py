@@ -182,6 +182,7 @@ def test_deploy_prod_script_static_safety() -> None:
     assert "sha256sum -c SHA256SUMS" in script
     assert "rollback_previous" in script
     assert "source " not in script
+    assert 'safe.directory=${REPO_ROOT}' in script
 
 
 @pytest.mark.skipif(
