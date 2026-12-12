@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 from .bridge import (
@@ -33,7 +34,21 @@ from .security import (
     canonical_payload_hash,
 )
 
-ProposalStatus = Literal["pending", "confirmed", "executed", "cancelled", "expired", "failed"]
+ProposalStatus = Literal["pending", "confirmed", "executed", "cancelled", "expired", "superseded", "failed"]
+
+
+def _is_mcp_success(result: dict[str, Any]) -> bool:
+    """Return True only when the MCP response indicates a clean, non-error execution."""
+    if not result.get("ok"):
+        return False
+    inner = result.get("result")
+    if isinstance(inner, dict):
+        if inner.get("isError"):
+            return False
+        structured = inner.get("structuredContent")
+        if isinstance(structured, dict) and structured.get("ok") is False:
+            return False
+    return True
 
 
 class WorkflowError(Exception):
@@ -77,26 +92,54 @@ def format_proposal_preview(
     expires_in_seconds: int,
     source_modality: Literal["text", "photo", "voice"] = "text",
 ) -> str:
-    """Build a structured, human-readable Spanish preview for Telegram confirmation."""
-    lines = [
-        f"📋 Vista previa de propuesta [{proposal_id}]",
-        f"• Operación: {action}",
-        f"• Origen: {source_modality}",
-        f"• Clave de idempotencia: {arguments.get('idempotency_key')}",
-    ]
-    for key in sorted(arguments.keys()):
-        if key in ("idempotency_key", "approval_proof", "image_base64"):
-            continue
-        val = arguments[key]
-        if key in ("amount_pab", "compare_at_pab") and val is not None:
-            lines.append(f"• {key}: B/. {val} PAB")
-        else:
-            lines.append(f"• {key}: {val}")
-    if "image_base64" in arguments:
-        lines.append(f"• image_base64: <{len(str(arguments['image_base64']))} chars>")
-    lines.append(f"⏱ Expira en {expires_in_seconds}s.")
-    lines.append(f"Responde CONFIRMAR {proposal_id} para ejecutar o CANCELAR {proposal_id} para descartar.")
+    """Describe the intended inventory change without exposing internal tool arguments."""
+    del proposal_id, expires_in_seconds, source_modality
+    if action == "create_complete_product":
+        name = str(arguments.get("name") or "Producto").strip()
+        lines = [f"¿Agrego {name} al inventario?"]
+        if arguments.get("amount_pab") is not None:
+            lines.append(f"Precio: B/. {arguments['amount_pab']}")
+        for variant in arguments.get("variants") or []:
+            if isinstance(variant, dict):
+                size = str(variant.get("size") or "sin talla")
+                color = str(variant.get("color") or "sin color")
+                stock = variant.get("initial_stock", 0)
+                lines.append(f"Talla {size} · {color} · {stock} en stock")
+        lines.append("Foto: incluida" if arguments.get("image_base64") else "Foto: pendiente")
+        lines.append("Se publicará en el catálogo." if arguments.get("publication_status") == "published" else "Quedará en borrador.")
+    else:
+        descriptions = {
+            "create_product_draft": "¿Guardo este producto como borrador?",
+            "create_variant": "¿Agrego esta talla y color al producto?",
+            "attach_product_photo": "¿Agrego esta foto al producto?",
+            "set_product_price": f"¿Cambio el precio a B/. {arguments.get('amount_pab', '')}?",
+            "record_stock_movement": "¿Registro este movimiento de inventario?",
+            "set_product_publication_status": "¿Cambio la visibilidad de este producto?",
+        }
+        lines = [descriptions.get(action, "¿Guardo este cambio en el inventario?")]
+    lines.append("Responde de forma natural, por ejemplo: «Sí, hazlo» o «No, cancela».")
     return "\n".join(lines)
+
+
+def _normalize_money_arguments(action: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Keep MCP's strict string schema and the signed payload in agreement."""
+    if action not in ("create_complete_product", "set_product_price"):
+        return arguments
+    normalized = dict(arguments)
+    for key in ("amount_pab", "compare_at_pab"):
+        if key not in normalized or normalized[key] is None:
+            continue
+        raw = normalized[key]
+        if isinstance(raw, bool):
+            raise WorkflowError("INVALID_PRICE", "Indica un precio válido en balboas.")
+        try:
+            amount = Decimal(str(raw).strip().replace(",", "."))
+        except InvalidOperation as exc:
+            raise WorkflowError("INVALID_PRICE", "Indica un precio válido en balboas.") from exc
+        if not amount.is_finite() or amount < 0:
+            raise WorkflowError("INVALID_PRICE", "Indica un precio válido en balboas.")
+        normalized[key] = f"{amount:.2f}"
+    return normalized
 
 
 class ProposalWorkflowManager:
@@ -154,6 +197,7 @@ class ProposalWorkflowManager:
             clean_args = check_no_spoofed_arguments(arguments)
         except BridgeSecurityError as exc:
             raise WorkflowError(exc.code, exc.message) from exc
+        clean_args = _normalize_money_arguments(canonical_action, clean_args)
 
         # Ensure idempotency_key is present and bound to this proposal.
         idem = str(clean_args.get("idempotency_key") or "").strip()
@@ -167,7 +211,7 @@ class ProposalWorkflowManager:
         try:
             scoped_payload = build_scoped_payload(canonical_action, clean_args)
         except (BridgeSecurityError, KeyError) as exc:
-            raise WorkflowError("INVALID_PROPOSAL_ARGS", f"Argumentos inválidos para {canonical_action}: {exc}") from exc
+            raise WorkflowError("INVALID_PROPOSAL_ARGS", f"Faltan datos o hay un argumento inválido: {exc}") from exc
 
         ttl = self.default_ttl_seconds if ttl_seconds is None else ttl_seconds
         if ttl <= 0 or ttl > 300:
@@ -183,10 +227,11 @@ class ProposalWorkflowManager:
             source_modality=source_modality,
         )
 
+        norm_session = session_id.strip()
         proposal = PendingProposal(
             proposal_id=proposal_id,
             telegram_user_id=telegram_user_id,
-            session_id=session_id.strip(),
+            session_id=norm_session,
             action=canonical_action,
             arguments=clean_args,
             idempotency_key=idem,
@@ -199,6 +244,15 @@ class ProposalWorkflowManager:
             metadata=dict(metadata or {}),
         )
         with self._lock:
+            # Supersede any prior pending proposals in the same DM session so a repeated
+            # natural assent ("Vale, hazlo") can never fall back to an older proposal.
+            for existing in self._proposals.values():
+                if (
+                    existing.telegram_user_id == telegram_user_id
+                    and existing.session_id == norm_session
+                    and existing.status == "pending"
+                ):
+                    existing.status = "superseded"
             self._proposals[proposal_id] = proposal
         return proposal
 
@@ -223,6 +277,20 @@ class ProposalWorkflowManager:
                     result.append(prop)
             return result
 
+    def latest_pending_for_session(
+        self, *, telegram_user_id: int, session_id: str, now: float | None = None
+    ) -> PendingProposal | None:
+        """Resolve conversational assent to the unique pending proposal in this DM."""
+        pending = self.list_pending_for_session(
+            telegram_user_id=telegram_user_id, session_id=session_id, now=now
+        )
+        if len(pending) > 1:
+            raise WorkflowError(
+                "AMBIGUOUS_PENDING_PROPOSALS",
+                "Hay más de una vista previa pendiente. Solicita una nueva vista previa antes de confirmar.",
+            )
+        return pending[0] if pending else None
+
     def cancel_proposal(
         self,
         *,
@@ -245,6 +313,8 @@ class ProposalWorkflowManager:
             if prop.status == "pending" and prop.is_expired(current):
                 prop.status = "expired"
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta ya expiró.")
+            if prop.status == "superseded":
+                raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"La propuesta ya está en estado '{prop.status}'.")
             prop.status = "cancelled"
@@ -288,6 +358,8 @@ class ProposalWorkflowManager:
             if prop.status == "expired" or prop.is_expired(current):
                 prop.status = "expired"
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta expiró; solicita una nueva vista previa.")
+            if prop.status == "superseded":
+                raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"Estado inválido de propuesta: {prop.status}.")
 
@@ -309,16 +381,21 @@ class ProposalWorkflowManager:
                 raise WorkflowError(exc.code, exc.message) from exc
 
         # Execute write strictly through MCP -> FastAPI.
-        result = await bridge_client.call_tool(
-            tool_name=prop.action,
-            arguments=dict(prop.arguments),
-            telegram_user_id=telegram_user_id,
-            request_id=f"tg-confirm-{prop.proposal_id}",
-        )
+        try:
+            result = await bridge_client.call_tool(
+                tool_name=prop.action,
+                arguments=dict(prop.arguments),
+                telegram_user_id=telegram_user_id,
+                request_id=f"tg-confirm-{prop.proposal_id}",
+            )
+        except Exception:
+            with self._lock:
+                prop.status = "failed"
+            raise
 
         with self._lock:
             prop.execution_result = result
-            prop.status = "executed" if result.get("ok") else "failed"
+            prop.status = "executed" if _is_mcp_success(result) else "failed"
 
         return result
 
@@ -360,6 +437,8 @@ class ProposalWorkflowManager:
             if prop.status == "expired" or prop.is_expired(current):
                 prop.status = "expired"
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta expiró; solicita una nueva vista previa.")
+            if prop.status == "superseded":
+                raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"Estado inválido de propuesta: {prop.status}.")
 
@@ -377,15 +456,20 @@ class ProposalWorkflowManager:
                 prop.status = "failed"
                 raise WorkflowError(exc.code, exc.message) from exc
 
-        result = bridge_client.call_tool_sync(
-            tool_name=prop.action,
-            arguments=dict(prop.arguments),
-            telegram_user_id=telegram_user_id,
-            request_id=f"tg-confirm-{prop.proposal_id}",
-        )
+        try:
+            result = bridge_client.call_tool_sync(
+                tool_name=prop.action,
+                arguments=dict(prop.arguments),
+                telegram_user_id=telegram_user_id,
+                request_id=f"tg-confirm-{prop.proposal_id}",
+            )
+        except Exception:
+            with self._lock:
+                prop.status = "failed"
+            raise
 
         with self._lock:
             prop.execution_result = result
-            prop.status = "executed" if result.get("ok") else "failed"
+            prop.status = "executed" if _is_mcp_success(result) else "failed"
 
         return result

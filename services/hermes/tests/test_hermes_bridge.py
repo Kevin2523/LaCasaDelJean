@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import sys
+from io import BytesIO
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +13,7 @@ import httpx
 import jwt
 import pytest
 import yaml
+from PIL import Image
 
 from services.hermes.plugins.lacasadeljean_mcp_bridge import (
     TOOL_SCHEMAS,
@@ -28,6 +31,8 @@ from services.hermes.plugins.lacasadeljean_mcp_bridge.security import (
     MCP_AUDIENCE,
     sign_human_approval_proof,
 )
+from services.hermes.plugins.lacasadeljean_mcp_bridge.media import StagedPhotoRegistry
+from services.hermes.plugins.lacasadeljean_mcp_bridge.workflows import ProposalWorkflowManager
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SHARED_SECRET = "test-shared-mcp-secret-0123456789abcdef"
@@ -49,6 +54,67 @@ def _make_config(**overrides: Any) -> BridgeConfig:
     }
     defaults.update(overrides)
     return BridgeConfig(**defaults)
+
+
+def test_natural_confirmation_normalizes_numeric_price_without_exposing_internals() -> None:
+    """The reported $50 + 'Vale hazlo' flow reaches MCP once with its strict string price."""
+    captured: list[dict[str, Any]] = []
+
+    def fake_mcp(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured.append(body)
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": body["id"], "result": {"structuredContent": {"ok": True}}},
+        )
+
+    registry = SessionActorRegistry()
+    post, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=registry,
+        approval_store=TrustedApprovalStore(),
+        transport=httpx.MockTransport(fake_mcp),
+    )
+    assert pre_llm(session_id="owner-session", platform="telegram", sender_id=ALLOWED_USER_A) is None
+    proposal = json.loads(handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "tenis", "name": "New Balance 530", "amount_pab": 50,
+                "variants": [{"size": "43", "color": "Blanco y plateado", "initial_stock": 1}],
+                "publication_status": "published",
+            },
+        },
+        session_id="owner-session",
+    ))
+    assert proposal["ok"] is True
+    assert "B/. 50.00" in proposal["preview"]
+    assert "prop_" not in proposal["preview"]
+    assert "sku" not in proposal["preview"].lower()
+    assert "idempotencia" not in proposal["preview"].lower()
+
+    source = {"user_id": ALLOWED_USER_A, "chat_id": ALLOWED_USER_A, "chat_type": "dm"}
+    other_source = {"user_id": ALLOWED_USER_B, "chat_id": ALLOWED_USER_B, "chat_type": "dm"}
+    other_reply = post(platform="telegram", source=other_source, text="Vale hazlo")
+    assert other_reply["action"] == "handled"
+    assert len(captured) == 0
+    group_reply = post(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_id": -100123, "chat_type": "group"},
+        text="Vale hazlo",
+    )
+    assert group_reply["action"] == "handled"
+    assert len(captured) == 0
+    confirmed = post(platform="telegram", source=source, text="Vale hazlo")
+    assert confirmed["action"] == "handled"
+    assert "✅" in confirmed["reply"]
+    assert len(captured) == 1
+    assert captured[0]["params"]["arguments"]["amount_pab"] == "50.00"
+    assert isinstance(captured[0]["params"]["arguments"]["amount_pab"], str)
+
+    repeated = post(platform="telegram", source=source, text="Vale hazlo")
+    assert repeated["action"] == "handled"
+    assert len(captured) == 1
 
 
 # ---------------------------------------------------------------------------
@@ -551,31 +617,29 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
     assert "USER_NOT_ALLOWED" in denied["reply"]
     assert len(mcp_calls) == 0
 
-    # Authorized user -> real prop_... ID + CONFIRMAR/CANCELAR, 0 MCP calls
+    # Authorized user -> a conversational preview, with no internal ID exposed.
     proposed = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
         text="PROPONER BORRADOR cat-1 | TEST-DEV-001 | jean-prueba-dev | Jean Prueba DEV",
     )
     assert proposed is not None and proposed["action"] == "handled"
-    m = re.search(r"prop_[a-fA-F0-9]+", proposed["reply"])
-    assert m is not None, f"Expected real prop_id in reply: {proposed['reply']}"
-    prop_id = m.group(0)
-    assert f"CONFIRMAR {prop_id}" in proposed["reply"]
-    assert f"CANCELAR {prop_id}" in proposed["reply"]
+    assert "borrador" in proposed["reply"]
+    assert "prop_" not in proposed["reply"]
+    assert "Sí, hazlo" in proposed["reply"]
     assert len(mcp_calls) == 0
 
     # Cancel -> 0 MCP calls
     cancelled = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
-        text=f"CANCELAR {prop_id}",
+        text="No, cancela",
     )
     assert cancelled is not None and cancelled["action"] == "handled"
-    assert prop_id in cancelled["reply"]
+    assert "no hice ningún cambio" in cancelled["reply"]
     assert len(mcp_calls) == 0
 
-    # Bare or malformed CONFIRMAR without valid prop_id -> handled fail-closed, never falls through to LLM
+    # Ambiguous commands still cannot trigger a write.
     for bad_confirm in ("confirmar", "CONFIRMAR prop_invalido_xyz", "cancelar algo"):
         bare = on_post_admission(
             platform="telegram",
@@ -583,7 +647,7 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
             text=bad_confirm,
         )
         assert bare is not None and bare["action"] == "handled"
-        assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
+        assert "No" in bare["reply"]
     assert len(mcp_calls) == 0
 
     # Bracketed [prop_id] in lowercase -> accepted cleanly without falling through to LLM
@@ -593,15 +657,14 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
         text="PROPONER BORRADOR cat-1 | TEST-DEV-BRACKET | jean-bracket | Jean Bracket",
     )
     assert prop2 is not None and prop2["action"] == "handled"
-    m2 = re.search(r"prop_[a-fA-F0-9]+", prop2["reply"])
-    assert m2 is not None
+    assert "prop_" not in prop2["reply"]
     cancelled_bracket = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
-        text=f"cancelar [{m2.group(0)}]",
+        text="no, cancela",
     )
     assert cancelled_bracket is not None and cancelled_bracket["action"] == "handled"
-    assert m2.group(0) in cancelled_bracket["reply"]
+    assert "no hice ningún cambio" in cancelled_bracket["reply"]
     assert len(mcp_calls) == 0
 
 
@@ -635,9 +698,8 @@ def test_deterministic_variant_price_stock_photo_status_in_gateway() -> None:
     for cmd, expected_op in commands:
         res = on_post_admission(platform="telegram", source=src, text=cmd)
         assert res is not None and res["action"] == "handled", f"Not handled: {cmd}"
-        assert expected_op in res["reply"], f"Missing {expected_op} in {res['reply']}"
-        m = re.search(r"prop_[a-fA-F0-9]+", res["reply"])
-        assert m is not None, f"Missing prop_id for {cmd}: {res['reply']}"
+        assert "Responde de forma natural" in res["reply"]
+        assert "prop_" not in res["reply"]
 
     # PROPONER FOTO without a staged Telegram photo MUST fail closed
     photo_fail = on_post_admission(
@@ -677,9 +739,10 @@ def test_consolidated_create_complete_product_proposal_single_confirmation() -> 
     )
     parsed = json.loads(raw)
     assert parsed["ok"] is True
-    assert parsed["proposal_id"].startswith("prop_")
-    assert f"CONFIRMAR {parsed['proposal_id']}" in parsed["preview"]
-    assert "create_complete_product" in parsed["preview"]
+    assert "proposal_id" not in parsed
+    assert "Bermuda Consolidada" in parsed["preview"]
+    assert "B/. 25.00" in parsed["preview"]
+    assert "prop_" not in parsed["preview"]
 
 
 def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_path) -> None:
@@ -738,10 +801,11 @@ def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_p
     )
     parsed = json.loads(raw)
     assert parsed["ok"] is True, parsed
-    assert parsed["proposal_id"].startswith("prop_")
-    assert "LDJ-JEANAZULNA-" in parsed["preview"]
-    assert "jean-azul-nativo-" in parsed["preview"]
-    assert "img_native_test.jpg" in parsed["preview"]
+    assert "proposal_id" not in parsed
+    assert "Jean Azul Nativo" in parsed["preview"]
+    assert "LDJ-JEANAZULNA-" not in parsed["preview"]
+    assert "jean-azul-nativo-" not in parsed["preview"]
+    assert "Foto: incluida" in parsed["preview"]
 
 
 def test_post_gateway_admission_activar_superadmin_dm_and_fail_closed() -> None:
@@ -802,4 +866,184 @@ def test_post_gateway_admission_activar_superadmin_dm_and_fail_closed() -> None:
     assert len(captured) == 1
     assert captured[0]["url"].endswith("/internal/superadmin-activation/request")
     assert captured[0]["actor"] is not None
+
+
+def test_new_proposal_supersedes_previous_and_repeated_assent_never_approves_old(tmp_path: Path) -> None:
+    """Creating a second proposal supersedes the first so repeating 'Vale hazlo' never approves a stale item."""
+    captured: list[dict[str, Any]] = []
+
+    def fake_mcp(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured.append(body)
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": body["id"], "result": {"structuredContent": {"ok": True}}},
+        )
+
+    cfg = _make_config()
+    approvals = TrustedApprovalStore()
+    wf = ProposalWorkflowManager(config=cfg, approval_store=approvals, default_ttl_seconds=120)
+    registry = SessionActorRegistry()
+    staged = StagedPhotoRegistry(allowed_roots=(tmp_path,))
+    post, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=cfg,
+        session_registry=registry,
+        approval_store=approvals,
+        workflow_manager=wf,
+        staged_photos=staged,
+        transport=httpx.MockTransport(fake_mcp),
+    )
+
+    # Stage a real photo in the allowed cache dir (New Balance 530 blanca/plateada)
+    buf = BytesIO()
+    Image.new("RGB", (600, 600), color=(240, 240, 245)).save(buf, format="JPEG")
+    raw_jpeg = buf.getvalue()
+    img_path = tmp_path / "nb530.jpg"
+    img_path.write_bytes(raw_jpeg)
+    data_url = f"data:image/jpeg;base64,{base64.b64encode(raw_jpeg).decode('ascii')}"
+    multimodal_msg = [
+        {"type": "text", "text": f"New Balance 530 blanca/plateada talla 43 stock 1 precio $50\n[Image attached at: {img_path}]"},
+        {"type": "image_url", "image_url": {"url": data_url}},
+    ]
+    assert pre_llm(session_id="owner-session", platform="telegram", sender_id=ALLOWED_USER_A, user_message=multimodal_msg) is None
+
+    # Proposal 1 (old item)
+    p1 = json.loads(handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "tenis",
+                "name": "Nike Dunk Old",
+                "amount_pab": 40,
+                "variants": [{"size": "42", "color": "Negro", "initial_stock": 2}],
+                "publication_status": "draft",
+            },
+        },
+        session_id="owner-session",
+    ))
+    assert p1["ok"] is True
+
+    # Proposal 2 (exact New Balance 530 scenario with int price 50 + staged photo)
+    p2 = json.loads(handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "source_modality": "photo",
+            "photo_choice": "pillow_optimize",
+            "staged_attachment_id": "latest",
+            "arguments": {
+                "category_id": "tenis",
+                "name": "New Balance 530",
+                "amount_pab": 50,
+                "variants": [{"size": "43", "color": "blanca/plateada", "initial_stock": 1}],
+                "publication_status": "published",
+            },
+        },
+        session_id="owner-session",
+    ))
+    assert p2["ok"] is True
+    assert "New Balance 530" in p2["preview"]
+    assert "B/. 50.00" in p2["preview"]
+    assert "Talla 43 · blanca/plateada · 1 en stock" in p2["preview"]
+    assert "Foto: incluida" in p2["preview"]
+    assert "Se publicará en el catálogo." in p2["preview"]
+    for leaked in ("prop_", "sku", "slug", "idempotency", "image_base64", "att_"):
+        assert leaked not in p2["preview"].lower()
+
+    # Proposal 1 must now be superseded
+    dm_session = f"telegram:dm:{ALLOWED_USER_A}"
+    pending = wf.list_pending_for_session(telegram_user_id=ALLOWED_USER_A, session_id=dm_session)
+    assert len(pending) == 1
+    assert pending[0].arguments["name"] == "New Balance 530"
+    superseded = [p for p in wf._proposals.values() if p.arguments["name"] == "Nike Dunk Old"][0]
+    assert superseded.status == "superseded"
+
+    source = {"user_id": ALLOWED_USER_A, "chat_id": ALLOWED_USER_A, "chat_type": "dm"}
+    first_confirm = post(platform="telegram", source=source, text="Vale hazlo")
+    assert first_confirm["action"] == "handled"
+    assert "✅" in first_confirm["reply"]
+    assert len(captured) == 1
+    sent_args = captured[0]["params"]["arguments"]
+    assert sent_args["name"] == "New Balance 530"
+    assert sent_args["amount_pab"] == "50.00"
+    assert sent_args["publication_status"] == "published"
+    assert sent_args["variants"][0]["size"] == "43"
+    assert sent_args["variants"][0]["initial_stock"] == 1
+    assert sent_args["content_type"] == "image/webp"
+    assert sent_args["image_base64"]
+
+    # Repeating "Vale hazlo" must NOT fall back to Proposal 1
+    repeat_confirm = post(platform="telegram", source=source, text="Vale hazlo")
+    assert repeat_confirm["action"] == "handled"
+    assert "No hay ningún cambio pendiente" in repeat_confirm["reply"]
+    assert len(captured) == 1
+
+    # Explicit confirmation of superseded Proposal 1 also fails closed
+    explicit_old = post(platform="telegram", source=source, text=f"CONFIRMAR {superseded.proposal_id}")
+    assert explicit_old["action"] == "handled"
+    assert "PROPOSAL_SUPERSEDED" in explicit_old["reply"]
+    assert len(captured) == 1
+
+
+def test_mcp_error_result_marks_failed_and_does_not_retry_blindly() -> None:
+    """When MCP returns isError=True or structuredContent ok=False, status becomes failed and reply is natural."""
+    captured: list[dict[str, Any]] = []
+
+    def mcp_error_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured.append(body)
+        return httpx.Response(
+            200,
+            json={
+                "jsonrpc": "2.0",
+                "id": body["id"],
+                "result": {
+                    "isError": True,
+                    "structuredContent": {"ok": False, "error": "VALIDATION_ERROR"},
+                },
+            },
+        )
+
+    cfg = _make_config()
+    approvals = TrustedApprovalStore()
+    wf = ProposalWorkflowManager(config=cfg, approval_store=approvals, default_ttl_seconds=120)
+    registry = SessionActorRegistry()
+    post, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=cfg,
+        session_registry=registry,
+        approval_store=approvals,
+        workflow_manager=wf,
+        transport=httpx.MockTransport(mcp_error_handler),
+    )
+    assert pre_llm(session_id="owner-session", platform="telegram", sender_id=ALLOWED_USER_A) is None
+    prop = json.loads(handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "tenis",
+                "name": "New Balance 530",
+                "amount_pab": 50,
+                "variants": [{"size": "43", "color": "blanca/plateada", "initial_stock": 1}],
+                "publication_status": "published",
+            },
+        },
+        session_id="owner-session",
+    ))
+    assert prop["ok"] is True
+
+    source = {"user_id": ALLOWED_USER_A, "chat_id": ALLOWED_USER_A, "chat_type": "dm"}
+    reply1 = post(platform="telegram", source=source, text="Vale hazlo")
+    assert reply1["action"] == "handled"
+    assert "No pude completar el cambio" in reply1["reply"]
+    assert "VALIDATION_ERROR" not in reply1["reply"]
+    assert len(captured) == 1
+
+    latest = list(wf._proposals.values())[0]
+    assert latest.status == "failed"
+
+    # Repeating "Vale hazlo" does NOT retry blindly
+    reply2 = post(platform="telegram", source=source, text="Vale hazlo")
+    assert reply2["action"] == "handled"
+    assert "No hay ningún cambio pendiente" in reply2["reply"]
+    assert len(captured) == 1
+
 
