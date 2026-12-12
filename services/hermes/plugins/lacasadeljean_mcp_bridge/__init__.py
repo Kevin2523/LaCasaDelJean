@@ -168,6 +168,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "brand": {"type": "string"},
                 "model_name": {"type": "string"},
                 "model_code": {"type": "string"},
+                "color": {"type": "string", "description": "Color del producto (opcional, p. ej. 'blanco plateado')."},
                 "limit": {"type": "integer", "default": 5},
             },
             "required": ["brand", "model_name"],
@@ -565,9 +566,12 @@ def build_hooks_and_handlers(
 
             dm_session = _stable_dm_session(uid)
             if proposal_id is None:
-                latest = wf.latest_pending_for_session(
-                    telegram_user_id=uid, session_id=dm_session, now=_now()
-                )
+                try:
+                    latest = wf.latest_pending_for_session(
+                        telegram_user_id=uid, session_id=dm_session, now=_now()
+                    )
+                except WorkflowError as exc:
+                    return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
                 if latest is None:
                     return {"action": "handled", "reply": "No hay ningún cambio pendiente. Cuéntame qué quieres hacer."}
                 proposal_id = latest.proposal_id
@@ -919,6 +923,7 @@ def build_hooks_and_handlers(
                 brand=str(args.get("brand") or ""),
                 model_name=str(args.get("model_name") or ""),
                 model_code=str(args.get("model_code") or ""),
+                color=str(args.get("color") or ""),
                 telegram_user_id=uid,
                 dm_session_id=_stable_dm_session(uid),
                 limit=int(args.get("limit") or 5),

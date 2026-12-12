@@ -34,7 +34,21 @@ from .security import (
     canonical_payload_hash,
 )
 
-ProposalStatus = Literal["pending", "confirmed", "executed", "cancelled", "expired", "failed"]
+ProposalStatus = Literal["pending", "confirmed", "executed", "cancelled", "expired", "superseded", "failed"]
+
+
+def _is_mcp_success(result: dict[str, Any]) -> bool:
+    """Return True only when the MCP response indicates a clean, non-error execution."""
+    if not result.get("ok"):
+        return False
+    inner = result.get("result")
+    if isinstance(inner, dict):
+        if inner.get("isError"):
+            return False
+        structured = inner.get("structuredContent")
+        if isinstance(structured, dict) and structured.get("ok") is False:
+            return False
+    return True
 
 
 class WorkflowError(Exception):
@@ -197,7 +211,7 @@ class ProposalWorkflowManager:
         try:
             scoped_payload = build_scoped_payload(canonical_action, clean_args)
         except (BridgeSecurityError, KeyError) as exc:
-            raise WorkflowError("INVALID_PROPOSAL_ARGS", f"Argumentos inválidos para {canonical_action}: {exc}") from exc
+            raise WorkflowError("INVALID_PROPOSAL_ARGS", f"Faltan datos o hay un argumento inválido: {exc}") from exc
 
         ttl = self.default_ttl_seconds if ttl_seconds is None else ttl_seconds
         if ttl <= 0 or ttl > 300:
@@ -213,10 +227,11 @@ class ProposalWorkflowManager:
             source_modality=source_modality,
         )
 
+        norm_session = session_id.strip()
         proposal = PendingProposal(
             proposal_id=proposal_id,
             telegram_user_id=telegram_user_id,
-            session_id=session_id.strip(),
+            session_id=norm_session,
             action=canonical_action,
             arguments=clean_args,
             idempotency_key=idem,
@@ -229,6 +244,15 @@ class ProposalWorkflowManager:
             metadata=dict(metadata or {}),
         )
         with self._lock:
+            # Supersede any prior pending proposals in the same DM session so a repeated
+            # natural assent ("Vale, hazlo") can never fall back to an older proposal.
+            for existing in self._proposals.values():
+                if (
+                    existing.telegram_user_id == telegram_user_id
+                    and existing.session_id == norm_session
+                    and existing.status == "pending"
+                ):
+                    existing.status = "superseded"
             self._proposals[proposal_id] = proposal
         return proposal
 
@@ -256,11 +280,16 @@ class ProposalWorkflowManager:
     def latest_pending_for_session(
         self, *, telegram_user_id: int, session_id: str, now: float | None = None
     ) -> PendingProposal | None:
-        """Resolve conversational assent to the most recently shown proposal in this DM."""
+        """Resolve conversational assent to the unique pending proposal in this DM."""
         pending = self.list_pending_for_session(
             telegram_user_id=telegram_user_id, session_id=session_id, now=now
         )
-        return max(pending, key=lambda proposal: proposal.created_at, default=None)
+        if len(pending) > 1:
+            raise WorkflowError(
+                "AMBIGUOUS_PENDING_PROPOSALS",
+                "Hay más de una vista previa pendiente. Solicita una nueva vista previa antes de confirmar.",
+            )
+        return pending[0] if pending else None
 
     def cancel_proposal(
         self,
@@ -284,6 +313,8 @@ class ProposalWorkflowManager:
             if prop.status == "pending" and prop.is_expired(current):
                 prop.status = "expired"
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta ya expiró.")
+            if prop.status == "superseded":
+                raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"La propuesta ya está en estado '{prop.status}'.")
             prop.status = "cancelled"
@@ -327,6 +358,8 @@ class ProposalWorkflowManager:
             if prop.status == "expired" or prop.is_expired(current):
                 prop.status = "expired"
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta expiró; solicita una nueva vista previa.")
+            if prop.status == "superseded":
+                raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"Estado inválido de propuesta: {prop.status}.")
 
@@ -348,16 +381,21 @@ class ProposalWorkflowManager:
                 raise WorkflowError(exc.code, exc.message) from exc
 
         # Execute write strictly through MCP -> FastAPI.
-        result = await bridge_client.call_tool(
-            tool_name=prop.action,
-            arguments=dict(prop.arguments),
-            telegram_user_id=telegram_user_id,
-            request_id=f"tg-confirm-{prop.proposal_id}",
-        )
+        try:
+            result = await bridge_client.call_tool(
+                tool_name=prop.action,
+                arguments=dict(prop.arguments),
+                telegram_user_id=telegram_user_id,
+                request_id=f"tg-confirm-{prop.proposal_id}",
+            )
+        except Exception:
+            with self._lock:
+                prop.status = "failed"
+            raise
 
         with self._lock:
             prop.execution_result = result
-            prop.status = "executed" if result.get("ok") else "failed"
+            prop.status = "executed" if _is_mcp_success(result) else "failed"
 
         return result
 
@@ -399,6 +437,8 @@ class ProposalWorkflowManager:
             if prop.status == "expired" or prop.is_expired(current):
                 prop.status = "expired"
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta expiró; solicita una nueva vista previa.")
+            if prop.status == "superseded":
+                raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"Estado inválido de propuesta: {prop.status}.")
 
@@ -416,15 +456,20 @@ class ProposalWorkflowManager:
                 prop.status = "failed"
                 raise WorkflowError(exc.code, exc.message) from exc
 
-        result = bridge_client.call_tool_sync(
-            tool_name=prop.action,
-            arguments=dict(prop.arguments),
-            telegram_user_id=telegram_user_id,
-            request_id=f"tg-confirm-{prop.proposal_id}",
-        )
+        try:
+            result = bridge_client.call_tool_sync(
+                tool_name=prop.action,
+                arguments=dict(prop.arguments),
+                telegram_user_id=telegram_user_id,
+                request_id=f"tg-confirm-{prop.proposal_id}",
+            )
+        except Exception:
+            with self._lock:
+                prop.status = "failed"
+            raise
 
         with self._lock:
             prop.execution_result = result
-            prop.status = "executed" if result.get("ok") else "failed"
+            prop.status = "executed" if _is_mcp_success(result) else "failed"
 
         return result

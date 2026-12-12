@@ -982,3 +982,121 @@ def test_post_gateway_admission_never_raises_fail_open_on_unexpected_error() -> 
     assert resp is not None
     assert resp["action"] == "handled"
     assert "INTERNAL_CONFIRMATION_ERROR" in resp["reply"]
+
+
+def test_external_image_search_filters_by_color_and_resolution() -> None:
+    """External search rejects wrong color, tiny resolution, and non-HTTPS landing URLs."""
+    good_bytes = base64.b64decode(_make_sample_jpeg_b64(800, 600))
+    tiny_bytes = base64.b64decode(_make_sample_jpeg_b64(100, 100))
+
+    def mock_search(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "commons.wikimedia.org":
+            return httpx.Response(200, json={"query": {"pages": {}}})
+        if request.url.host == "api.openverse.org" and request.url.path.endswith("/good/thumb/"):
+            return httpx.Response(200, content=good_bytes, headers={"content-type": "image/jpeg"})
+        if request.url.host == "api.openverse.org" and request.url.path.endswith("/tiny/thumb/"):
+            return httpx.Response(200, content=tiny_bytes, headers={"content-type": "image/jpeg"})
+        if request.url.host == "api.openverse.org":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": "wrong-color",
+                            "title": "New Balance 530 Black",
+                            "mature": False,
+                            "width": 800,
+                            "height": 600,
+                            "thumbnail": "https://api.openverse.org/v1/images/wrong/thumb/",
+                            "foreign_landing_url": "https://example.org/nb-black",
+                            "tags": [],
+                        },
+                        {
+                            "id": "conflicting-color",
+                            "title": "New Balance 530 White Red",
+                            "mature": False,
+                            "width": 800,
+                            "height": 600,
+                            "thumbnail": "https://api.openverse.org/v1/images/conflict/thumb/",
+                            "foreign_landing_url": "https://example.org/nb-white-red",
+                            "tags": [],
+                        },
+                        {
+                            "id": "too-small",
+                            "title": "New Balance 530 White Silver",
+                            "mature": False,
+                            "width": 100,
+                            "height": 100,
+                            "thumbnail": "https://api.openverse.org/v1/images/tiny/thumb/",
+                            "foreign_landing_url": "https://example.org/nb-tiny",
+                            "tags": [],
+                        },
+                        {
+                            "id": "good-match",
+                            "title": "New Balance 530 White Silver",
+                            "mature": False,
+                            "width": 800,
+                            "height": 600,
+                            "thumbnail": "https://api.openverse.org/v1/images/good/thumb/",
+                            "foreign_landing_url": "javascript:alert(1)",
+                            "tags": [],
+                        },
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    provider = CommonsImageSearchProvider(transport=httpx.MockTransport(mock_search))
+    candidates = provider.search_and_stage(
+        brand="New Balance",
+        model_name="530",
+        model_code="",
+        color="blanca/plateada",
+        telegram_user_id=ADMIN_TG_ID,
+        dm_session_id=f"telegram:dm:{ADMIN_TG_ID}",
+    )
+    assert len(candidates) == 1
+    assert candidates[0]["url"].startswith("https://api.openverse.org/")
+
+    # Even if dimensions were omitted in search API, Pillow check rejects <200px on download
+    def mock_no_dim_tiny(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "commons.wikimedia.org":
+            return httpx.Response(200, json={"query": {"pages": {}}})
+        if request.url.host == "api.openverse.org" and request.url.path.endswith("/tiny2/thumb/"):
+            return httpx.Response(200, content=tiny_bytes, headers={"content-type": "image/jpeg"})
+        if request.url.host == "api.openverse.org":
+            return httpx.Response(
+                200,
+                json={
+                    "results": [
+                        {
+                            "id": "tiny2",
+                            "title": "New Balance 530 White Silver",
+                            "mature": False,
+                            "thumbnail": "https://api.openverse.org/v1/images/tiny2/thumb/",
+                            "foreign_landing_url": "https://example.org/nb-tiny2",
+                            "tags": [],
+                        }
+                    ]
+                },
+            )
+        return httpx.Response(404)
+
+    provider2 = CommonsImageSearchProvider(transport=httpx.MockTransport(mock_no_dim_tiny))
+    cands2 = provider2.search_and_stage(
+        brand="New Balance",
+        model_name="530",
+        model_code="",
+        color="blanca/plateada",
+        telegram_user_id=ADMIN_TG_ID,
+        dm_session_id=f"telegram:dm:{ADMIN_TG_ID}",
+    )
+    assert len(cands2) == 1
+    with pytest.raises(MediaPolicyError) as exc_low:
+        provider2.fetch_and_prepare_candidate(
+            candidate_id=cands2[0]["candidate_id"],
+            telegram_user_id=ADMIN_TG_ID,
+            dm_session_id=f"telegram:dm:{ADMIN_TG_ID}",
+        )
+    assert exc_low.value.code == "IMAGE_RESOLUTION_TOO_LOW"
+

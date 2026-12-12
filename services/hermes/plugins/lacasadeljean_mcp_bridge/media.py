@@ -24,6 +24,9 @@ from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
 
 PhotoChoice = Literal["original", "pillow_optimize", "exact_model_web_search"]
 
+MIN_EXTERNAL_IMAGE_DIMENSION = 200
+MAX_EXTERNAL_ASPECT_RATIO = 4.0
+
 ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
     {
         "image/jpeg",
@@ -212,6 +215,20 @@ def verify_and_prepare_external_product_image(
 
     img = _open_and_validate_image(candidate.image_bytes)
     img = ImageOps.exif_transpose(img)
+    if img.width < MIN_EXTERNAL_IMAGE_DIMENSION or img.height < MIN_EXTERNAL_IMAGE_DIMENSION:
+        raise MediaPolicyError(
+            "IMAGE_RESOLUTION_TOO_LOW",
+            (
+                f"La imagen externa es demasiado pequeña ({img.width}x{img.height}px); "
+                f"se requiere al menos {MIN_EXTERNAL_IMAGE_DIMENSION}x{MIN_EXTERNAL_IMAGE_DIMENSION}px."
+            ),
+        )
+    aspect = max(img.width / img.height, img.height / img.width)
+    if aspect > MAX_EXTERNAL_ASPECT_RATIO:
+        raise MediaPolicyError(
+            "IMAGE_ASPECT_RATIO_INVALID",
+            "La proporción de la imagen externa no corresponde a una foto de producto.",
+        )
     fmt_map = {"image/jpeg": "JPEG", "image/png": "PNG", "image/webp": "WEBP"}
     clean_bytes, clean_ctype = _encode_clean_image(img, target_format=fmt_map[ctype], quality=92)
     b64 = base64.b64encode(clean_bytes).decode("ascii")
