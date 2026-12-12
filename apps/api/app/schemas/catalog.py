@@ -245,7 +245,9 @@ class CompleteProductVariantInput(ApiModel):
 
 
 class CompleteProductCreate(ApiModel):
-    category_id: uuid.UUID
+    category_id: uuid.UUID | None = None
+    category_slug: str | None = Field(default=None, max_length=140)
+    category_name: str | None = Field(default=None, max_length=120)
     sku: str = Field(min_length=1, max_length=64)
     name: str = Field(min_length=1, max_length=180)
     slug: str = Field(min_length=1, max_length=200, pattern=r"^[a-z0-9]+(?:-[a-z0-9]+)*$")

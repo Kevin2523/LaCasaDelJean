@@ -51,6 +51,52 @@ def _is_mcp_success(result: dict[str, Any]) -> bool:
     return True
 
 
+def _extract_mcp_error_code(result: dict[str, Any]) -> str | None:
+    """Extract error code from an MCP response if present."""
+    if not isinstance(result, dict):
+        return None
+    err = result.get("error")
+    if isinstance(err, dict) and err.get("code"):
+        return str(err["code"])
+    inner = result.get("result")
+    if isinstance(inner, dict):
+        structured = inner.get("structuredContent")
+        if isinstance(structured, dict):
+            s_err = structured.get("error")
+            if isinstance(s_err, dict) and s_err.get("code"):
+                return str(s_err["code"])
+    return None
+
+
+def _is_uncertain_mcp_result(result: dict[str, Any]) -> bool:
+    """Return True when the MCP failure has an uncertain/ambiguous write outcome."""
+    code = _extract_mcp_error_code(result)
+    if code in ("IDEMPOTENCY_RECONCILIATION_REQUIRED", "POST_WRITE_VERIFICATION_FAILED", "TIMEOUT", "NETWORK_ERROR"):
+        return True
+    if not result.get("ok") and code is None:
+        return True
+    return False
+
+
+def _normalize_category_arguments(action: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Ensure non-UUID category hints never trigger a 422 validation error on complete products."""
+    if action != "create_complete_product":
+        return arguments
+    normalized = dict(arguments)
+    raw_cat = normalized.get("category_id")
+    if raw_cat is None or not str(raw_cat).strip():
+        normalized["category_id"] = None
+        return normalized
+    raw_str = str(raw_cat).strip()
+    try:
+        normalized["category_id"] = str(uuid.UUID(raw_str))
+    except ValueError:
+        normalized["category_id"] = None
+        if not str(normalized.get("category_name") or "").strip():
+            normalized["category_name"] = raw_str
+    return normalized
+
+
 class WorkflowError(Exception):
     """Raised when a proposal/confirmation workflow rule fails closed."""
 
@@ -198,6 +244,7 @@ class ProposalWorkflowManager:
         except BridgeSecurityError as exc:
             raise WorkflowError(exc.code, exc.message) from exc
         clean_args = _normalize_money_arguments(canonical_action, clean_args)
+        clean_args = _normalize_category_arguments(canonical_action, clean_args)
 
         # Ensure idempotency_key is present and bound to this proposal.
         idem = str(clean_args.get("idempotency_key") or "").strip()
@@ -332,6 +379,9 @@ class ProposalWorkflowManager:
                 raise WorkflowError("PROPOSAL_EXPIRED", "La propuesta ya expiró.")
             if prop.status == "superseded":
                 raise WorkflowError("PROPOSAL_SUPERSEDED", "Esta vista previa fue reemplazada por una más reciente.")
+            if prop.status == "failed" and prop.metadata.get("failure_kind") == "uncertain":
+                prop.status = "cancelled"
+                return prop
             if prop.status != "pending":
                 raise WorkflowError("PROPOSAL_NOT_PENDING", f"La propuesta ya está en estado '{prop.status}'.")
             prop.status = "cancelled"
@@ -405,14 +455,23 @@ class ProposalWorkflowManager:
                 telegram_user_id=telegram_user_id,
                 request_id=f"tg-confirm-{prop.proposal_id}",
             )
-        except Exception:
+        except Exception as exc:
             with self._lock:
                 prop.status = "failed"
+                prop.metadata["failure_kind"] = "uncertain"
+                prop.metadata["failure_code"] = type(exc).__name__
             raise
 
         with self._lock:
             prop.execution_result = result
-            prop.status = "executed" if _is_mcp_success(result) else "failed"
+            if _is_mcp_success(result):
+                prop.status = "executed"
+            else:
+                prop.status = "failed"
+                prop.metadata["failure_kind"] = "uncertain" if _is_uncertain_mcp_result(result) else "deterministic"
+                err_code = _extract_mcp_error_code(result)
+                if err_code:
+                    prop.metadata["failure_code"] = err_code
 
         return result
 
@@ -480,13 +539,22 @@ class ProposalWorkflowManager:
                 telegram_user_id=telegram_user_id,
                 request_id=f"tg-confirm-{prop.proposal_id}",
             )
-        except Exception:
+        except Exception as exc:
             with self._lock:
                 prop.status = "failed"
+                prop.metadata["failure_kind"] = "uncertain"
+                prop.metadata["failure_code"] = type(exc).__name__
             raise
 
         with self._lock:
             prop.execution_result = result
-            prop.status = "executed" if _is_mcp_success(result) else "failed"
+            if _is_mcp_success(result):
+                prop.status = "executed"
+            else:
+                prop.status = "failed"
+                prop.metadata["failure_kind"] = "uncertain" if _is_uncertain_mcp_result(result) else "deterministic"
+                err_code = _extract_mcp_error_code(result)
+                if err_code:
+                    prop.metadata["failure_code"] = err_code
 
         return result

@@ -8,6 +8,7 @@ description: >-
   outside the model, mints one-use signed `approval_proof` tokens, and
   executes writes exclusively through the private MCP bridge.
 provides_tools:
+  - list_categories
   - search_products
   - get_product_detail
   - get_variant_stock
