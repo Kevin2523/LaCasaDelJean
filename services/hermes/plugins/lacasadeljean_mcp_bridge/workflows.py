@@ -71,7 +71,16 @@ def _extract_mcp_error_code(result: dict[str, Any]) -> str | None:
 def _is_uncertain_mcp_result(result: dict[str, Any]) -> bool:
     """Return True when the MCP failure has an uncertain/ambiguous write outcome."""
     code = _extract_mcp_error_code(result)
-    if code in ("IDEMPOTENCY_RECONCILIATION_REQUIRED", "POST_WRITE_VERIFICATION_FAILED", "TIMEOUT", "NETWORK_ERROR"):
+    if code in (
+        "IDEMPOTENCY_RECONCILIATION_REQUIRED",
+        "POST_WRITE_VERIFICATION_FAILED",
+        "TIMEOUT",
+        "MCP_TIMEOUT",
+        "NETWORK_ERROR",
+        "MCP_INVALID_RESPONSE",
+    ):
+        return True
+    if code and code.startswith("MCP_HTTP_5"):
         return True
     if not result.get("ok") and code is None:
         return True

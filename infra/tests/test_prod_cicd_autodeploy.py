@@ -788,3 +788,5 @@ fi
     assert res.returncode == 0, f"stderr: {res.stderr}\nstdout: {res.stdout}"
     events_text = compose_events.read_text(encoding="utf-8")
     assert "up -d --no-build --force-recreate hermes_init hermes" in events_text
+    assert "chown -R 100:101 /app/storage/media" in events_text
+    assert "test -w /app/storage/media" in events_text
