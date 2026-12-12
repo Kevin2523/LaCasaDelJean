@@ -1047,3 +1047,55 @@ def test_mcp_error_result_marks_failed_and_does_not_retry_blindly() -> None:
     assert len(captured) == 1
 
 
+def test_ambiguous_replies_do_not_confirm_and_expired_proposal_reports_expiry() -> None:
+    """Ambiguous replies pass through without mutating; expired proposals report expiry cleanly."""
+    captured: list[dict[str, Any]] = []
+    now_box = [1000.0]
+
+    def mcp_ok_handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured.append(body)
+        return httpx.Response(200, json={"jsonrpc": "2.0", "id": body["id"], "result": {"ok": True}})
+
+    cfg = _make_config()
+    approvals = TrustedApprovalStore()
+    wf = ProposalWorkflowManager(config=cfg, approval_store=approvals, default_ttl_seconds=120)
+    registry = SessionActorRegistry()
+    post, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=cfg,
+        session_registry=registry,
+        approval_store=approvals,
+        workflow_manager=wf,
+        transport=httpx.MockTransport(mcp_ok_handler),
+        clock=lambda: now_box[0],
+    )
+    assert pre_llm(session_id="owner-session", platform="telegram", sender_id=ALLOWED_USER_A) is None
+    prop = json.loads(handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "tenis",
+                "name": "New Balance 530",
+                "amount_pab": 50,
+                "variants": [{"size": "42", "color": "Blanco y plateado", "initial_stock": 1}],
+                "publication_status": "published",
+            },
+        },
+        session_id="owner-session",
+    ))
+    assert prop["ok"] is True
+
+    source = {"user_id": ALLOWED_USER_A, "chat_id": ALLOWED_USER_A, "chat_type": "dm"}
+    for ambiguous in ("tal vez", "creo que sí", "sí, pero cambia el precio a 45"):
+        assert post(platform="telegram", source=source, text=ambiguous) is None
+    assert len(captured) == 0
+
+    # Advance clock past TTL (120s) -> "Sí, hazlo" must report expiry and NOT execute
+    now_box[0] += 121.0
+    expired_reply = post(platform="telegram", source=source, text="Sí, hazlo")
+    assert expired_reply is not None
+    assert expired_reply["action"] == "handled"
+    assert "expiró" in expired_reply["reply"]
+    assert len(captured) == 0
+
+

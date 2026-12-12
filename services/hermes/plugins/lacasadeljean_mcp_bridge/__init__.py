@@ -77,10 +77,14 @@ def _natural_decision(text: str) -> str | None:
     folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
     folded = re.sub(r"[^a-z0-9]+", " ", folded).strip()
     if folded in {
-        "si", "si hazlo", "si agregalo", "si agregala", "si publicalo",
-        "vale", "vale hazlo", "ok", "ok hazlo", "dale", "adelante",
-        "hazlo", "confirmo", "confirmar", "aprobado", "publicalo",
-        "agregalo", "agregala", "anadelo", "anadela",
+        "si", "si hazlo", "si hazlo por favor", "si por favor",
+        "si agregalo", "si agregala", "si publicalo", "si publicala",
+        "si subelo", "si subela", "si guardalo",
+        "vale", "vale hazlo", "ok", "ok hazlo", "claro hazlo",
+        "dale", "adelante", "listo hazlo",
+        "hazlo", "confirmo", "confirmar", "aprobado",
+        "publicalo", "publicala", "agregalo", "agregala",
+        "anadelo", "anadela", "subelo", "subela", "guardalo",
     }:
         return "CONFIRMAR"
     if folded in {"no", "no lo hagas", "no cancela", "no cancelalo", "cancela", "cancelar", "cancelalo", "cancelala", "mejor no", "dejalo"}:
@@ -573,6 +577,14 @@ def build_hooks_and_handlers(
                 except WorkflowError as exc:
                     return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
                 if latest is None:
+                    last_prop = wf.latest_proposal_for_session(
+                        telegram_user_id=uid, session_id=dm_session, now=_now()
+                    )
+                    if last_prop is not None and last_prop.status == "expired":
+                        return {
+                            "action": "handled",
+                            "reply": "La vista previa anterior ya expiró. Pídeme el cambio de nuevo si todavía quieres hacerlo.",
+                        }
                     return {"action": "handled", "reply": "No hay ningún cambio pendiente. Cuéntame qué quieres hacer."}
                 proposal_id = latest.proposal_id
 
@@ -893,7 +905,17 @@ def build_hooks_and_handlers(
         return json.dumps(
             {
                 "ok": True,
+                "status": "pending_human_confirmation",
+                "confirmation_mode": "natural_reply_handled_by_gateway",
                 "preview": prop.preview_text,
+                "instructions_for_assistant": (
+                    "La propuesta ya quedó guardada en el servidor para este chat privado. "
+                    "No existe ni se requiere ningún identificador visible para confirmar. "
+                    "Cuando el operador responda de forma natural (por ejemplo «Sí, hazlo» o «No, cancela»), "
+                    "el gateway interceptará su respuesta y ejecutará o cancelará el cambio directamente. "
+                    "Muestra únicamente la vista previa al operador; nunca digas que falta un identificador "
+                    "ni que responder «Sí, hazlo» no ejecutará el cambio."
+                ),
             },
             ensure_ascii=False,
         )

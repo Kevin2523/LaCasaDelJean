@@ -291,6 +291,23 @@ class ProposalWorkflowManager:
             )
         return pending[0] if pending else None
 
+    def latest_proposal_for_session(
+        self, *, telegram_user_id: int, session_id: str, now: float | None = None
+    ) -> PendingProposal | None:
+        """Return the most recent proposal (any status) for this operator and DM session."""
+        self._check_allowlist(telegram_user_id)
+        current = time.time() if now is None else now
+        with self._lock:
+            latest: PendingProposal | None = None
+            for prop in self._proposals.values():
+                if prop.telegram_user_id != telegram_user_id or prop.session_id != session_id:
+                    continue
+                if prop.status == "pending" and prop.is_expired(current):
+                    prop.status = "expired"
+                if latest is None or prop.created_at >= latest.created_at:
+                    latest = prop
+            return latest
+
     def cancel_proposal(
         self,
         *,

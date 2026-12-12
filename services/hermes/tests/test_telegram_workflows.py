@@ -166,6 +166,13 @@ class SimulatedFastAPIBackend:
         if path == "/api/v1/admin/products" and method == "GET":
             return httpx.Response(200, json={"items": list(self.products.values()), "total": len(self.products)})
 
+        if path.startswith("/api/v1/admin/products/") and method == "GET":
+            pid = path.split("/")[-1]
+            prod = self.products.get(pid)
+            if not prod:
+                return httpx.Response(404, json={"detail": "Not found"})
+            return httpx.Response(200, json=prod)
+
         if path == "/api/v1/inventory/movements" and method == "POST":
             idem_key = body.get("idempotency_key")
             if idem_key:
@@ -185,6 +192,25 @@ class SimulatedFastAPIBackend:
                     "response_body": resp_body,
                 }
             return httpx.Response(200, json=resp_body)
+
+        if path == "/api/v1/admin/products/complete" and method == "POST":
+            if user["role"] != "admin":
+                return httpx.Response(403, json={"detail": "RBAC: solo admin puede crear/publicar productos completos"})
+            pid = f"prod-{len(self.products) + 1}"
+            self.products[pid] = {
+                "id": pid,
+                "sku": body["sku"],
+                "slug": body["slug"],
+                "name": body["name"],
+                "publication_status": body.get("publication_status", "draft"),
+                "amount_pab": str(body.get("amount_pab", "0.00")),
+                "variants": body.get("variants", []),
+                "photos": [],
+            }
+            self.audit_log.append(
+                {"actor": user["id"], "role": user["role"], "action": "create_complete_product", "product_id": pid}
+            )
+            return httpx.Response(201, json=self.products[pid])
 
         if path.startswith("/api/v1/admin/products/") and method == "PATCH":
             if user["role"] != "admin":
@@ -1099,4 +1125,128 @@ def test_external_image_search_filters_by_color_and_resolution() -> None:
             dm_session_id=f"telegram:dm:{ADMIN_TG_ID}",
         )
     assert exc_low.value.code == "IMAGE_RESOLUTION_TOO_LOW"
+
+
+def test_new_balance_530_photo_dialogue_natural_si_hazlo_executes_via_mcp(tmp_path: Path) -> None:
+    """Reproduce the exact PROD dialogue (photo + NB 530 + $50 + talla 42 + stock 1) and verify 'Sí, hazlo'."""
+    backend = SimulatedFastAPIBackend()
+    mcp_app = _make_mcp_app(backend)
+
+    cache_dir = tmp_path / "cache" / "images"
+    cache_dir.mkdir(parents=True)
+    raw_bytes = base64.b64decode(_make_sample_jpeg_b64(480, 360))
+    img_path = cache_dir / "nb530.jpg"
+    img_path.write_bytes(raw_bytes)
+    data_url = "data:image/jpeg;base64," + base64.b64encode(raw_bytes).decode("ascii")
+
+    with TestClient(mcp_app) as tc:
+        transport = SyncASGITransport(tc)
+        registry = SessionActorRegistry()
+        approvals = TrustedApprovalStore()
+        wf = ProposalWorkflowManager(config=_make_bridge_config(), approval_store=approvals, default_ttl_seconds=120)
+        staged = StagedPhotoRegistry(allowed_roots=(cache_dir,))
+        post_adm, pre_llm, pre_tool, _, handlers = build_hooks_and_handlers(
+            config=_make_bridge_config(),
+            session_registry=registry,
+            approval_store=approvals,
+            workflow_manager=wf,
+            staged_photos=staged,
+            transport=transport,
+        )
+
+        admin_uuid = "550e8400-e29b-41d4-a716-446655440050"
+        admin_session_key = f"agent:main:telegram:dm:{ADMIN_TG_ID}"
+        admin_source = {"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"}
+        operator_prompt = (
+            "Hola, quiero subir o publicar estas zapatillas New Balance, "
+            "el modelo 530 el precio $50 y talla 42, una sola en Stock"
+        )
+
+        # 1. Initial photo+text message passes through post_gateway_admission to the LLM
+        assert post_adm(
+            session_key=admin_session_key,
+            platform="telegram",
+            source=admin_source,
+            text=operator_prompt,
+        ) is None
+
+        # 2. pre_llm_call binds session and stages the verified multimodal Telegram photo
+        user_msg = [
+            {"type": "text", "text": f"[Image attached at: {img_path}]\n{operator_prompt}"},
+            {"type": "image_url", "image_url": {"url": data_url}},
+        ]
+        assert pre_llm(session_id=admin_uuid, user_message=user_msg, platform="telegram", sender_id=ADMIN_TG_ID) is None
+
+        # 3. Model proposes one consolidated create_complete_product with staged photo
+        assert pre_tool(PROPOSAL_TOOL_NAME, {"action": "create_complete_product", "arguments": {}}, task_id=admin_uuid) is None
+        raw_prop = handlers[PROPOSAL_TOOL_NAME](
+            {
+                "action": "create_complete_product",
+                "arguments": {
+                    "category_id": "cat-tenis",
+                    "name": "New Balance 530",
+                    "amount_pab": 50,
+                    "variants": [
+                        {
+                            "size": "42",
+                            "color": "Blanco y plateado con detalles azul marino",
+                            "initial_stock": 1,
+                        }
+                    ],
+                    "publication_status": "published",
+                },
+                "source_modality": "photo",
+                "photo_choice": "pillow_optimize",
+                "staged_attachment_id": "latest",
+            },
+            task_id=admin_uuid,
+        )
+        prop_payload = json.loads(raw_prop)
+        assert prop_payload["ok"] is True
+        assert prop_payload["status"] == "pending_human_confirmation"
+        assert prop_payload["confirmation_mode"] == "natural_reply_handled_by_gateway"
+        assert "instructions_for_assistant" in prop_payload
+        for forbidden in ("prop_", "sku", "slug", "idempotency", "image_base64", "att_"):
+            assert forbidden not in raw_prop.lower()
+
+        preview = prop_payload["preview"]
+        assert "¿Agrego New Balance 530 al inventario?" in preview
+        assert "Precio: B/. 50.00" in preview
+        assert "Talla 42 · Blanco y plateado con detalles azul marino · 1 en stock" in preview
+        assert "Foto: incluida" in preview
+        assert "Se publicará en el catálogo." in preview
+        assert len(backend.products) == 1  # Not mutated before human confirmation
+
+        # 4. Even if the model tried to claim prop_id was missing, the operator's "Sí, hazlo"
+        #    is intercepted outside the LLM by post_gateway_admission and executes via MCP.
+        confirm_resp = post_adm(
+            session_key=admin_session_key,
+            platform="telegram",
+            source=admin_source,
+            text="Sí, hazlo",
+        )
+        assert confirm_resp is not None
+        assert confirm_resp["action"] == "handled"
+        assert "✅ Listo, guardé el cambio en el inventario." == confirm_resp["reply"]
+        assert "prop_" not in confirm_resp["reply"].lower()
+
+        assert len(backend.products) == 2
+        created = backend.products["prod-2"]
+        assert created["name"] == "New Balance 530"
+        assert created["amount_pab"] == "50.00"
+        assert created["publication_status"] == "published"
+        assert len(created["photos"]) == 1
+        assert any(a["action"] == "create_complete_product" for a in backend.audit_log)
+
+        # 5. Replay protection: repeating "Sí, hazlo" must not create a duplicate product
+        replay_resp = post_adm(
+            session_key=admin_session_key,
+            platform="telegram",
+            source=admin_source,
+            text="Sí, hazlo",
+        )
+        assert replay_resp is not None
+        assert replay_resp["action"] == "handled"
+        assert "No hay ningún cambio pendiente" in replay_resp["reply"]
+        assert len(backend.products) == 2
 
