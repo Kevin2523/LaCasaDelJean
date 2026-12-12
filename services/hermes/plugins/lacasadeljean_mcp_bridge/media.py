@@ -1,10 +1,9 @@
-"""Operator photo processing choices and external image identity/license verification.
+"""Operator photo processing choices and external image identity verification.
 
 Supports the three operator-selectable photo workflows for Issue #12 (F3-03):
 1. `original`: Keep the operator's original product photo (validated with Pillow, EXIF stripped).
 2. `pillow_optimize`: Optimize lighting/contrast/size using Pillow and strip EXIF metadata.
-3. `exact_model_web_search`: Attach an external image ONLY for exact-model commercial products
-   (e.g. sneakers) after verifying exact brand/model identity AND permissible copyright license.
+3. `exact_model_web_search`: Attach an external image for a matching branded model.
 """
 
 from __future__ import annotations
@@ -25,18 +24,6 @@ from PIL import Image, ImageEnhance, ImageOps, UnidentifiedImageError
 
 PhotoChoice = Literal["original", "pillow_optimize", "exact_model_web_search"]
 
-ALLOWED_EXTERNAL_LICENSES: frozenset[str] = frozenset(
-    {
-        "brand_press_kit",
-        "authorized_distributor",
-        "merchant_owned",
-        "cc0",
-        "cc_by",
-        "cc_by_sa",
-        "public_domain",
-    }
-)
-
 ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
     {
         "image/jpeg",
@@ -47,7 +34,7 @@ ALLOWED_CONTENT_TYPES: frozenset[str] = frozenset(
 
 
 class MediaPolicyError(Exception):
-    """Raised when image validation, identity matching, or copyright licensing fails."""
+    """Raised when image validation or product identity matching fails."""
 
     def __init__(self, code: str, message: str) -> None:
         super().__init__(message)
@@ -188,23 +175,8 @@ def verify_and_prepare_external_product_image(
     expected_model: str,
     expected_model_code: str | None = None,
 ) -> PreparedPhoto:
-    """Verify exact-model identity AND permissible copyright license before attaching an external image.
-
-    Fails closed on brand/model mismatch or non-permitted/unknown copyright licenses.
-    """
-    license_norm = (candidate.license_type or "").strip().lower()
-    if license_norm not in ALLOWED_EXTERNAL_LICENSES:
-        raise MediaPolicyError(
-            "COPYRIGHT_LICENSE_REJECTED",
-            f"Licencia externa no permitida ({candidate.license_type!r}). "
-            "No se permite adjuntar imágenes con derechos reservados o licencia desconocida.",
-        )
-
-    if not (candidate.attribution or "").strip() or not (candidate.source_url or "").strip():
-        raise MediaPolicyError(
-            "MISSING_ATTRIBUTION",
-            "Toda imagen externa debe incluir fuente verificable y atribución de licencia.",
-        )
+    """Verify product identity and image bytes before attaching a staged web result."""
+    license_norm = (candidate.license_type or "unverified").strip().lower()
 
     exp_brand = (expected_brand or "").strip().lower()
     cand_brand = (candidate.brand or "").strip().lower()

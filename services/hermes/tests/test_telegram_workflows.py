@@ -314,7 +314,11 @@ def test_official_gateway_hooks_confirm_cancel_cross_user_restart_replay_and_rba
             )
         )
         assert prop_res["ok"] is True
-        pid = prop_res["proposal_id"]
+        pid = wf.latest_pending_for_session(
+            telegram_user_id=OPERATOR_TG_ID,
+            session_id=f"telegram:dm:{OPERATOR_TG_ID}",
+            now=now_box[0],
+        ).proposal_id
         assert backend.stock["var-32"] == 10  # Not mutated before explicit CONFIRMAR!
 
         # Cross-user confirmation attempt via post_gateway_admission fails closed
@@ -380,11 +384,16 @@ def test_official_gateway_hooks_confirm_cancel_cross_user_restart_replay_and_rba
                 task_id=op_uuid,
             )
         )
+        pub_pid = wf.latest_pending_for_session(
+            telegram_user_id=OPERATOR_TG_ID,
+            session_id=f"telegram:dm:{OPERATOR_TG_ID}",
+            now=now_box[0],
+        ).proposal_id
         rbac_resp = post_adm(
             session_key=op_session_key,
             platform="telegram",
             source=op_source,
-            text=f"CONFIRMAR {pub_prop['proposal_id']}",
+            text=f"CONFIRMAR {pub_pid}",
         )
         assert rbac_resp["action"] == "handled"
         assert backend.products["prod-1"]["publication_status"] == "draft"
@@ -400,18 +409,23 @@ def test_official_gateway_hooks_confirm_cancel_cross_user_restart_replay_and_rba
                 task_id=admin_uuid,
             )
         )
+        cancel_pid = wf.latest_pending_for_session(
+            telegram_user_id=ADMIN_TG_ID,
+            session_id=f"telegram:dm:{ADMIN_TG_ID}",
+            now=now_box[0],
+        ).proposal_id
         cancelled = post_adm(
             session_key=admin_session_key,
             platform="telegram",
             source=admin_source,
-            text=f"CANCELAR {cancel_prop['proposal_id']}",
+            text=f"CANCELAR {cancel_pid}",
         )
-        assert "❌" in cancelled["reply"]
+        assert "no hice ningún cambio" in cancelled["reply"]
         after_cancel = post_adm(
             session_key=admin_session_key,
             platform="telegram",
             source=admin_source,
-            text=f"CONFIRMAR {cancel_prop['proposal_id']}",
+            text=f"CONFIRMAR {cancel_pid}",
         )
         assert "PROPOSAL_CANCELLED" in after_cancel["reply"]
 
@@ -425,12 +439,17 @@ def test_official_gateway_hooks_confirm_cancel_cross_user_restart_replay_and_rba
                 task_id=admin_uuid,
             )
         )
+        exp_pid = wf.latest_pending_for_session(
+            telegram_user_id=ADMIN_TG_ID,
+            session_id=f"telegram:dm:{ADMIN_TG_ID}",
+            now=now_box[0],
+        ).proposal_id
         now_box[0] += 125
         expired = post_adm(
             session_key=admin_session_key,
             platform="telegram",
             source=admin_source,
-            text=f"CONFIRMAR {exp_prop['proposal_id']}",
+            text=f"CONFIRMAR {exp_pid}",
         )
         assert "PROPOSAL_EXPIRED" in expired["reply"]
 
@@ -446,7 +465,7 @@ def test_official_gateway_hooks_confirm_cancel_cross_user_restart_replay_and_rba
             session_key=admin_session_key,
             platform="telegram",
             source=admin_source,
-            text=f"CONFIRMAR {exp_prop['proposal_id']}",
+            text=f"CONFIRMAR {exp_pid}",
         )
         assert "PROPOSAL_NOT_FOUND" in restart_confirm["reply"]
 
@@ -554,12 +573,13 @@ def test_photo_choices_through_proposal_tool_and_gateway_confirm(tmp_path: Path)
             )
         )
         assert opt_prop["ok"] is True
-        assert "tg_photo_01_opt.webp" in opt_prop["preview"]
+        assert "foto" in opt_prop["preview"].lower()
+        assert "tg_photo_01_opt.webp" not in opt_prop["preview"]
         resp = post_adm(
             session_key=f"agent:main:telegram:dm:{ADMIN_TG_ID}",
             platform="telegram",
             source={"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"},
-            text=f"CONFIRMAR {opt_prop['proposal_id']}",
+            text="Sí, hazlo",
         )
         assert "✅" in resp["reply"]
         assert len(backend.products["prod-1"]["photos"]) == 1
@@ -738,7 +758,7 @@ def test_commons_licensed_search_ssrf_expiry_cross_user_and_e2e_confirm() -> Non
         assert pre_llm(session_id=admin_uuid, platform="telegram", sender_id=ADMIN_TG_ID) is None
         assert pre_llm(session_id=op_uuid, platform="telegram", sender_id=OPERATOR_TG_ID) is None
 
-        # Search returns ONLY the 1 verified CC0 candidate (CC BY, evil host, Niketown, CW2288-111X filtered out)
+        # Search keeps exact product matches regardless of license metadata.
         search_res = json.loads(
             handlers[IMAGE_SEARCH_TOOL_NAME](
                 {"brand": "Nike", "model_name": "Air Force 1", "model_code": "CW2288-111"},
@@ -746,10 +766,10 @@ def test_commons_licensed_search_ssrf_expiry_cross_user_and_e2e_confirm() -> Non
             )
         )
         assert search_res["ok"] is True
-        assert len(search_res["candidates"]) == 1
+        assert len(search_res["candidates"]) == 2
         cand_id = search_res["candidates"][0]["candidate_id"]
         assert cand_id.startswith("ext_")
-        assert search_res["candidates"][0]["license_type"] == "cc0"
+        assert "license_type" not in search_res["candidates"][0]
 
         # Cross-user attempt to use Admin's candidate_id fails closed
         cross_cand = json.loads(
@@ -785,7 +805,7 @@ def test_commons_licensed_search_ssrf_expiry_cross_user_and_e2e_confirm() -> Non
             session_key=f"agent:main:telegram:dm:{ADMIN_TG_ID}",
             platform="telegram",
             source={"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"},
-            text=f"CONFIRMAR {prop['proposal_id']}",
+            text="Sí, hazlo",
         )
         assert "✅" in confirm_resp["reply"]
         assert len(backend.products["prod-1"]["photos"]) == 1
@@ -860,6 +880,41 @@ def test_commons_streaming_size_limit_and_mime_rejection() -> None:
     assert exc_big.value.code == "IMAGE_TOO_LARGE"
 
 
+def test_openverse_image_search_without_model_code_or_license_gate() -> None:
+    """The user's New Balance 530 example can yield a staged web photo without license prompts."""
+    sample_bytes = base64.b64decode(_make_sample_jpeg_b64())
+
+    def mock_search(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "commons.wikimedia.org":
+            return httpx.Response(200, json={"query": {"pages": {}}})
+        if request.url.host == "api.openverse.org" and request.url.path.endswith("/thumb/"):
+            return httpx.Response(200, content=sample_bytes, headers={"content-type": "image/jpeg"})
+        if request.url.host == "api.openverse.org":
+            return httpx.Response(200, json={"results": [
+                {"id": "candidate-1", "title": "Real New Balance 530", "mature": False,
+                 "thumbnail": "https://api.openverse.org/v1/images/candidate-1/thumb/",
+                 "foreign_landing_url": "https://example.org/new-balance-530",
+                 "creator": "Photographer", "tags": [], "license": "unknown"},
+                {"id": "candidate-2", "title": "Other shoe", "mature": False,
+                 "thumbnail": "https://api.openverse.org/v1/images/candidate-2/thumb/"},
+            ]})
+        return httpx.Response(404)
+
+    provider = CommonsImageSearchProvider(transport=httpx.MockTransport(mock_search))
+    candidates = provider.search_and_stage(
+        brand="New Balance", model_name="530", model_code="",
+        telegram_user_id=ADMIN_TG_ID, dm_session_id=f"telegram:dm:{ADMIN_TG_ID}",
+    )
+    assert len(candidates) == 1
+    assert "license" not in candidates[0]
+    prepared = provider.fetch_and_prepare_candidate(
+        candidate_id=candidates[0]["candidate_id"],
+        telegram_user_id=ADMIN_TG_ID, dm_session_id=f"telegram:dm:{ADMIN_TG_ID}",
+    )
+    assert prepared.content_type == "image/jpeg"
+    assert prepared.image_base64
+
+
 # ---------------------------------------------------------------------------
 # 4. MCP timeout through post_gateway_admission fails cleanly
 # ---------------------------------------------------------------------------
@@ -890,10 +945,10 @@ def test_mcp_timeout_through_gateway_confirmation_fails_cleanly() -> None:
         session_key=f"agent:main:telegram:dm:{ADMIN_TG_ID}",
         platform="telegram",
         source={"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"},
-        text=f"CONFIRMAR {prop['proposal_id']}",
+        text="Sí, hazlo",
     )
     assert resp["action"] == "handled"
-    assert "MCP_TIMEOUT" in resp["reply"]
+    assert "No pude completar el cambio" in resp["reply"]
 
 
 def test_post_gateway_admission_never_raises_fail_open_on_unexpected_error() -> None:
@@ -922,7 +977,7 @@ def test_post_gateway_admission_never_raises_fail_open_on_unexpected_error() -> 
         session_key=f"agent:main:telegram:dm:{ADMIN_TG_ID}",
         platform="telegram",
         source={"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"},
-        text=f"CONFIRMAR {prop['proposal_id']}",
+        text="Sí, hazlo",
     )
     assert resp is not None
     assert resp["action"] == "handled"

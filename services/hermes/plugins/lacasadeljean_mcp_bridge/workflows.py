@@ -17,6 +17,7 @@ import threading
 import time
 import uuid
 from dataclasses import dataclass, field
+from decimal import Decimal, InvalidOperation
 from typing import Any, Literal
 
 from .bridge import (
@@ -77,26 +78,54 @@ def format_proposal_preview(
     expires_in_seconds: int,
     source_modality: Literal["text", "photo", "voice"] = "text",
 ) -> str:
-    """Build a structured, human-readable Spanish preview for Telegram confirmation."""
-    lines = [
-        f"📋 Vista previa de propuesta [{proposal_id}]",
-        f"• Operación: {action}",
-        f"• Origen: {source_modality}",
-        f"• Clave de idempotencia: {arguments.get('idempotency_key')}",
-    ]
-    for key in sorted(arguments.keys()):
-        if key in ("idempotency_key", "approval_proof", "image_base64"):
-            continue
-        val = arguments[key]
-        if key in ("amount_pab", "compare_at_pab") and val is not None:
-            lines.append(f"• {key}: B/. {val} PAB")
-        else:
-            lines.append(f"• {key}: {val}")
-    if "image_base64" in arguments:
-        lines.append(f"• image_base64: <{len(str(arguments['image_base64']))} chars>")
-    lines.append(f"⏱ Expira en {expires_in_seconds}s.")
-    lines.append(f"Responde CONFIRMAR {proposal_id} para ejecutar o CANCELAR {proposal_id} para descartar.")
+    """Describe the intended inventory change without exposing internal tool arguments."""
+    del proposal_id, expires_in_seconds, source_modality
+    if action == "create_complete_product":
+        name = str(arguments.get("name") or "Producto").strip()
+        lines = [f"¿Agrego {name} al inventario?"]
+        if arguments.get("amount_pab") is not None:
+            lines.append(f"Precio: B/. {arguments['amount_pab']}")
+        for variant in arguments.get("variants") or []:
+            if isinstance(variant, dict):
+                size = str(variant.get("size") or "sin talla")
+                color = str(variant.get("color") or "sin color")
+                stock = variant.get("initial_stock", 0)
+                lines.append(f"Talla {size} · {color} · {stock} en stock")
+        lines.append("Foto: incluida" if arguments.get("image_base64") else "Foto: pendiente")
+        lines.append("Se publicará en el catálogo." if arguments.get("publication_status") == "published" else "Quedará en borrador.")
+    else:
+        descriptions = {
+            "create_product_draft": "¿Guardo este producto como borrador?",
+            "create_variant": "¿Agrego esta talla y color al producto?",
+            "attach_product_photo": "¿Agrego esta foto al producto?",
+            "set_product_price": f"¿Cambio el precio a B/. {arguments.get('amount_pab', '')}?",
+            "record_stock_movement": "¿Registro este movimiento de inventario?",
+            "set_product_publication_status": "¿Cambio la visibilidad de este producto?",
+        }
+        lines = [descriptions.get(action, "¿Guardo este cambio en el inventario?")]
+    lines.append("Responde de forma natural, por ejemplo: «Sí, hazlo» o «No, cancela».")
     return "\n".join(lines)
+
+
+def _normalize_money_arguments(action: str, arguments: dict[str, Any]) -> dict[str, Any]:
+    """Keep MCP's strict string schema and the signed payload in agreement."""
+    if action not in ("create_complete_product", "set_product_price"):
+        return arguments
+    normalized = dict(arguments)
+    for key in ("amount_pab", "compare_at_pab"):
+        if key not in normalized or normalized[key] is None:
+            continue
+        raw = normalized[key]
+        if isinstance(raw, bool):
+            raise WorkflowError("INVALID_PRICE", "Indica un precio válido en balboas.")
+        try:
+            amount = Decimal(str(raw).strip().replace(",", "."))
+        except InvalidOperation as exc:
+            raise WorkflowError("INVALID_PRICE", "Indica un precio válido en balboas.") from exc
+        if not amount.is_finite() or amount < 0:
+            raise WorkflowError("INVALID_PRICE", "Indica un precio válido en balboas.")
+        normalized[key] = f"{amount:.2f}"
+    return normalized
 
 
 class ProposalWorkflowManager:
@@ -154,6 +183,7 @@ class ProposalWorkflowManager:
             clean_args = check_no_spoofed_arguments(arguments)
         except BridgeSecurityError as exc:
             raise WorkflowError(exc.code, exc.message) from exc
+        clean_args = _normalize_money_arguments(canonical_action, clean_args)
 
         # Ensure idempotency_key is present and bound to this proposal.
         idem = str(clean_args.get("idempotency_key") or "").strip()
@@ -222,6 +252,15 @@ class ProposalWorkflowManager:
                 if prop.status == "pending":
                     result.append(prop)
             return result
+
+    def latest_pending_for_session(
+        self, *, telegram_user_id: int, session_id: str, now: float | None = None
+    ) -> PendingProposal | None:
+        """Resolve conversational assent to the most recently shown proposal in this DM."""
+        pending = self.list_pending_for_session(
+            telegram_user_id=telegram_user_id, session_id=session_id, now=now
+        )
+        return max(pending, key=lambda proposal: proposal.created_at, default=None)
 
     def cancel_proposal(
         self,

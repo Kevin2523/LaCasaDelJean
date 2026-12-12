@@ -51,6 +51,67 @@ def _make_config(**overrides: Any) -> BridgeConfig:
     return BridgeConfig(**defaults)
 
 
+def test_natural_confirmation_normalizes_numeric_price_without_exposing_internals() -> None:
+    """The reported $50 + 'Vale hazlo' flow reaches MCP once with its strict string price."""
+    captured: list[dict[str, Any]] = []
+
+    def fake_mcp(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        captured.append(body)
+        return httpx.Response(
+            200,
+            json={"jsonrpc": "2.0", "id": body["id"], "result": {"structuredContent": {"ok": True}}},
+        )
+
+    registry = SessionActorRegistry()
+    post, pre_llm, _, _, handlers = build_hooks_and_handlers(
+        config=_make_config(),
+        session_registry=registry,
+        approval_store=TrustedApprovalStore(),
+        transport=httpx.MockTransport(fake_mcp),
+    )
+    assert pre_llm(session_id="owner-session", platform="telegram", sender_id=ALLOWED_USER_A) is None
+    proposal = json.loads(handlers["propose_inventory_write"](
+        {
+            "action": "create_complete_product",
+            "arguments": {
+                "category_id": "tenis", "name": "New Balance 530", "amount_pab": 50,
+                "variants": [{"size": "43", "color": "Blanco y plateado", "initial_stock": 1}],
+                "publication_status": "published",
+            },
+        },
+        session_id="owner-session",
+    ))
+    assert proposal["ok"] is True
+    assert "B/. 50.00" in proposal["preview"]
+    assert "prop_" not in proposal["preview"]
+    assert "sku" not in proposal["preview"].lower()
+    assert "idempotencia" not in proposal["preview"].lower()
+
+    source = {"user_id": ALLOWED_USER_A, "chat_id": ALLOWED_USER_A, "chat_type": "dm"}
+    other_source = {"user_id": ALLOWED_USER_B, "chat_id": ALLOWED_USER_B, "chat_type": "dm"}
+    other_reply = post(platform="telegram", source=other_source, text="Vale hazlo")
+    assert other_reply["action"] == "handled"
+    assert len(captured) == 0
+    group_reply = post(
+        platform="telegram",
+        source={"user_id": ALLOWED_USER_A, "chat_id": -100123, "chat_type": "group"},
+        text="Vale hazlo",
+    )
+    assert group_reply["action"] == "handled"
+    assert len(captured) == 0
+    confirmed = post(platform="telegram", source=source, text="Vale hazlo")
+    assert confirmed["action"] == "handled"
+    assert "✅" in confirmed["reply"]
+    assert len(captured) == 1
+    assert captured[0]["params"]["arguments"]["amount_pab"] == "50.00"
+    assert isinstance(captured[0]["params"]["arguments"]["amount_pab"], str)
+
+    repeated = post(platform="telegram", source=source, text="Vale hazlo")
+    assert repeated["action"] == "handled"
+    assert len(captured) == 1
+
+
 # ---------------------------------------------------------------------------
 # 1. Official Hermes v0.23.4 plugin API: register(ctx), hooks, cross-session
 # ---------------------------------------------------------------------------
@@ -551,31 +612,29 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
     assert "USER_NOT_ALLOWED" in denied["reply"]
     assert len(mcp_calls) == 0
 
-    # Authorized user -> real prop_... ID + CONFIRMAR/CANCELAR, 0 MCP calls
+    # Authorized user -> a conversational preview, with no internal ID exposed.
     proposed = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
         text="PROPONER BORRADOR cat-1 | TEST-DEV-001 | jean-prueba-dev | Jean Prueba DEV",
     )
     assert proposed is not None and proposed["action"] == "handled"
-    m = re.search(r"prop_[a-fA-F0-9]+", proposed["reply"])
-    assert m is not None, f"Expected real prop_id in reply: {proposed['reply']}"
-    prop_id = m.group(0)
-    assert f"CONFIRMAR {prop_id}" in proposed["reply"]
-    assert f"CANCELAR {prop_id}" in proposed["reply"]
+    assert "borrador" in proposed["reply"]
+    assert "prop_" not in proposed["reply"]
+    assert "Sí, hazlo" in proposed["reply"]
     assert len(mcp_calls) == 0
 
     # Cancel -> 0 MCP calls
     cancelled = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
-        text=f"CANCELAR {prop_id}",
+        text="No, cancela",
     )
     assert cancelled is not None and cancelled["action"] == "handled"
-    assert prop_id in cancelled["reply"]
+    assert "no hice ningún cambio" in cancelled["reply"]
     assert len(mcp_calls) == 0
 
-    # Bare or malformed CONFIRMAR without valid prop_id -> handled fail-closed, never falls through to LLM
+    # Ambiguous commands still cannot trigger a write.
     for bad_confirm in ("confirmar", "CONFIRMAR prop_invalido_xyz", "cancelar algo"):
         bare = on_post_admission(
             platform="telegram",
@@ -583,7 +642,7 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
             text=bad_confirm,
         )
         assert bare is not None and bare["action"] == "handled"
-        assert "PROPOSAL_ID_REQUIRED" in bare["reply"]
+        assert "No" in bare["reply"]
     assert len(mcp_calls) == 0
 
     # Bracketed [prop_id] in lowercase -> accepted cleanly without falling through to LLM
@@ -593,15 +652,14 @@ def test_deterministic_propose_borrador_and_cancel_in_gateway() -> None:
         text="PROPONER BORRADOR cat-1 | TEST-DEV-BRACKET | jean-bracket | Jean Bracket",
     )
     assert prop2 is not None and prop2["action"] == "handled"
-    m2 = re.search(r"prop_[a-fA-F0-9]+", prop2["reply"])
-    assert m2 is not None
+    assert "prop_" not in prop2["reply"]
     cancelled_bracket = on_post_admission(
         platform="telegram",
         source={"user_id": ALLOWED_USER_A, "chat_type": "dm", "chat_id": ALLOWED_USER_A},
-        text=f"cancelar [{m2.group(0)}]",
+        text="no, cancela",
     )
     assert cancelled_bracket is not None and cancelled_bracket["action"] == "handled"
-    assert m2.group(0) in cancelled_bracket["reply"]
+    assert "no hice ningún cambio" in cancelled_bracket["reply"]
     assert len(mcp_calls) == 0
 
 
@@ -635,9 +693,8 @@ def test_deterministic_variant_price_stock_photo_status_in_gateway() -> None:
     for cmd, expected_op in commands:
         res = on_post_admission(platform="telegram", source=src, text=cmd)
         assert res is not None and res["action"] == "handled", f"Not handled: {cmd}"
-        assert expected_op in res["reply"], f"Missing {expected_op} in {res['reply']}"
-        m = re.search(r"prop_[a-fA-F0-9]+", res["reply"])
-        assert m is not None, f"Missing prop_id for {cmd}: {res['reply']}"
+        assert "Responde de forma natural" in res["reply"]
+        assert "prop_" not in res["reply"]
 
     # PROPONER FOTO without a staged Telegram photo MUST fail closed
     photo_fail = on_post_admission(
@@ -677,9 +734,10 @@ def test_consolidated_create_complete_product_proposal_single_confirmation() -> 
     )
     parsed = json.loads(raw)
     assert parsed["ok"] is True
-    assert parsed["proposal_id"].startswith("prop_")
-    assert f"CONFIRMAR {parsed['proposal_id']}" in parsed["preview"]
-    assert "create_complete_product" in parsed["preview"]
+    assert "proposal_id" not in parsed
+    assert "Bermuda Consolidada" in parsed["preview"]
+    assert "B/. 25.00" in parsed["preview"]
+    assert "prop_" not in parsed["preview"]
 
 
 def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_path) -> None:
@@ -738,10 +796,11 @@ def test_native_vision_image_url_without_marker_stages_cached_file_by_hash(tmp_p
     )
     parsed = json.loads(raw)
     assert parsed["ok"] is True, parsed
-    assert parsed["proposal_id"].startswith("prop_")
-    assert "LDJ-JEANAZULNA-" in parsed["preview"]
-    assert "jean-azul-nativo-" in parsed["preview"]
-    assert "img_native_test.jpg" in parsed["preview"]
+    assert "proposal_id" not in parsed
+    assert "Jean Azul Nativo" in parsed["preview"]
+    assert "LDJ-JEANAZULNA-" not in parsed["preview"]
+    assert "jean-azul-nativo-" not in parsed["preview"]
+    assert "Foto: incluida" in parsed["preview"]
 
 
 def test_post_gateway_admission_activar_superadmin_dm_and_fail_closed() -> None:

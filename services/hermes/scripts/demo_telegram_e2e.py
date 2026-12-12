@@ -210,7 +210,7 @@ def main() -> None:
             session_key=f"agent:main:telegram:dm:{OPERATOR_TG_ID}",
             platform="telegram",
             source={"user_id": OPERATOR_TG_ID, "chat_id": OPERATOR_TG_ID, "chat_type": "dm"},
-            text=f"CONFIRMAR {prop_voice['proposal_id']}",
+            text="Sí, hazlo",
         )
         print(f"    -> post_gateway_admission: {confirm_reply['reply']} (stock restante={backend.stock['var-32']})\n")
 
@@ -246,7 +246,7 @@ def main() -> None:
             session_key=f"agent:main:telegram:dm:{ADMIN_TG_ID}",
             platform="telegram",
             source={"user_id": ADMIN_TG_ID, "chat_id": ADMIN_TG_ID, "chat_type": "dm"},
-            text=f"CONFIRMAR {prop_photo['proposal_id']}",
+            text="Sí, hazlo",
         )
         print(f"    -> post_gateway_admission: {photo_reply['reply']} (total fotos={len(backend.products['prod-1']['photos'])})\n")
 

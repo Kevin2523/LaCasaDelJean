@@ -3,7 +3,7 @@
 Conforms to https://hermes-agent.nousresearch.com/docs/user-guide/features/hooks
 and https://hermes-agent.nousresearch.com/docs/user-guide/features/plugins:
 - `post_gateway_admission(session_key, platform, source, message_id, text, **kwargs)`
-  intercepts explicit `CONFIRMAR <proposal_id>` / `CANCELAR <proposal_id>` messages
+  intercepts natural approval/cancellation replies, plus legacy ID commands,
   after gateway auth, validates Telegram operator & session ownership, executes
   writes OUTSIDE the LLM via `TrustedMCPBridgeClient`, and returns
   `{"action": "handled", "reply": "..."}`.
@@ -55,7 +55,7 @@ STAGED_PHOTOS = StagedPhotoRegistry()
 COMMONS_SEARCH = CommonsImageSearchProvider()
 
 PROPOSAL_TOOL_NAME = "propose_inventory_write"
-IMAGE_SEARCH_TOOL_NAME = "search_licensed_product_images"
+IMAGE_SEARCH_TOOL_NAME = "search_product_images"
 MODEL_EXPOSED_TOOLS: frozenset[str] = READ_ONLY_TOOLS | frozenset({PROPOSAL_TOOL_NAME, IMAGE_SEARCH_TOOL_NAME})
 DEFERRED_META_READ_TOOLS: frozenset[str] = frozenset({"tool_search", "tool_describe"})
 DEFERRED_META_CALL_TOOL = "tool_call"
@@ -69,6 +69,23 @@ _BARE_CONFIRM_CANCEL_RE = re.compile(
     r"^\s*(CONFIRMAR|CONFIRM|CANCELAR|CANCEL)(?:\s+.*)?$",
     re.IGNORECASE,
 )
+
+
+def _natural_decision(text: str) -> str | None:
+    """Accept short, unambiguous answers to the most recent preview."""
+    folded = unicodedata.normalize("NFKD", text.casefold())
+    folded = "".join(ch for ch in folded if not unicodedata.combining(ch))
+    folded = re.sub(r"[^a-z0-9]+", " ", folded).strip()
+    if folded in {
+        "si", "si hazlo", "si agregalo", "si agregala", "si publicalo",
+        "vale", "vale hazlo", "ok", "ok hazlo", "dale", "adelante",
+        "hazlo", "confirmo", "confirmar", "aprobado", "publicalo",
+        "agregalo", "agregala", "anadelo", "anadela",
+    }:
+        return "CONFIRMAR"
+    if folded in {"no", "no lo hagas", "no cancela", "no cancelalo", "cancela", "cancelar", "cancelalo", "cancelala", "mejor no", "dejalo"}:
+        return "CANCELAR"
+    return None
 
 _PROPOSE_DRAFT_RE = re.compile(
     r"^\s*PROPONER\s+BORRADOR\s+([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)\s*\|\s*([^|\n]+?)(?:\s*\|\s*([^\n]+))?\s*$",
@@ -141,8 +158,9 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
     IMAGE_SEARCH_TOOL_NAME: {
         "name": IMAGE_SEARCH_TOOL_NAME,
         "description": (
-            "Buscar imágenes con licencia comercial verificada en Wikimedia Commons para un "
-            "modelo exacto (marca + modelo + código). Solo lectura; devuelve candidate_id opacos."
+            "Buscar en internet fotos del producto por marca y modelo, con código si se conoce. "
+            "No exige comprobar licencias. Solo lectura; devuelve fotos candidatas. "
+            "Si no hay resultado fiable y el operador envió una foto, usa esa foto sin pedirla otra vez."
         ),
         "parameters": {
             "type": "object",
@@ -152,7 +170,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 "model_code": {"type": "string"},
                 "limit": {"type": "integer", "default": 5},
             },
-            "required": ["brand", "model_name", "model_code"],
+            "required": ["brand", "model_name"],
         },
     },
     PROPOSAL_TOOL_NAME: {
@@ -189,7 +207,7 @@ TOOL_SCHEMAS: dict[str, dict[str, Any]] = {
                 },
                 "external_candidate_id": {
                     "type": "string",
-                    "description": "ID opaco (ext_...) devuelto por search_licensed_product_images para exact_model_web_search.",
+                    "description": "ID opaco (ext_...) devuelto por search_product_images para exact_model_web_search.",
                 },
                 "expected_brand": {"type": "string"},
                 "expected_model": {"type": "string"},
@@ -231,7 +249,7 @@ def _apply_photo_choice(
         if not cand_id:
             raise MediaPolicyError(
                 "EXTERNAL_CANDIDATE_ID_REQUIRED",
-                "Se requiere external_candidate_id devuelto por search_licensed_product_images "
+                "Se requiere external_candidate_id devuelto por search_product_images "
                 "(nunca candidatos auto-declarados por el modelo).",
             )
         prepared = commons_provider.fetch_and_prepare_candidate(
@@ -338,7 +356,7 @@ def build_hooks_and_handlers(
         text: str = "",
         **kwargs: Any,
     ) -> dict[str, Any] | None:
-        """Official v0.23.4 post_gateway_admission hook: intercept CONFIRMAR/CANCELAR outside LLM.
+        """Official v0.23.4 post_gateway_admission hook: intercept decisions outside LLM.
 
         Because Hermes treats an uncaught exception in post_gateway_admission as fail-open,
         the entire CONFIRMAR/CANCELAR path is wrapped so it ALWAYS returns `{"action": "handled", ...}`
@@ -474,7 +492,8 @@ def build_hooks_and_handlers(
                 }
 
         match = _CONFIRM_CANCEL_RE.match(raw_text)
-        if not match:
+        natural_verb = _natural_decision(raw_text) if match is None else None
+        if not match and natural_verb is None:
             act_match = _ACTIVATE_SUPERADMIN_RE.match(raw_text)
             if act_match:
                 try:
@@ -522,16 +541,13 @@ def build_hooks_and_handlers(
             if _BARE_CONFIRM_CANCEL_RE.match(raw_text):
                 return {
                     "action": "handled",
-                    "reply": (
-                        "⛔ [PROPOSAL_ID_REQUIRED] Debes incluir el ID exacto de la propuesta: "
-                        "responde `CONFIRMAR prop_<id>` o `CANCELAR prop_<id>`."
-                    ),
+                    "reply": "No entendí cuál cambio quieres aprobar. Responde «Sí, hazlo» o «No, cancela» después de la vista previa.",
                 }
             return None
 
         try:
-            verb = match.group(1).upper()
-            proposal_id = match.group(2)
+            verb = match.group(1).upper() if match else natural_verb
+            proposal_id = match.group(2) if match else None
             src = source if isinstance(source, dict) else {}
             raw_user_id = src.get("user_id") if src.get("user_id") is not None else src.get("sender_id")
 
@@ -548,6 +564,13 @@ def build_hooks_and_handlers(
                 return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
 
             dm_session = _stable_dm_session(uid)
+            if proposal_id is None:
+                latest = wf.latest_pending_for_session(
+                    telegram_user_id=uid, session_id=dm_session, now=_now()
+                )
+                if latest is None:
+                    return {"action": "handled", "reply": "No hay ningún cambio pendiente. Cuéntame qué quieres hacer."}
+                proposal_id = latest.proposal_id
 
             if verb in ("CANCELAR", "CANCEL"):
                 try:
@@ -561,7 +584,7 @@ def build_hooks_and_handlers(
                     return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
                 return {
                     "action": "handled",
-                    "reply": f"❌ Propuesta {proposal_id} cancelada. No se realizó ningún cambio en el inventario.",
+                    "reply": "De acuerdo, no hice ningún cambio.",
                 }
 
             # Explicit CONFIRMAR -> execute via trusted internal MCP bridge outside the LLM
@@ -582,34 +605,22 @@ def build_hooks_and_handlers(
                 return {"action": "handled", "reply": f"⛔ [{exc.code}] {exc.message}"}
 
             if not result.get("ok"):
-                err = result.get("error") or {}
                 return {
                     "action": "handled",
-                    "reply": f"⛔ Error al ejecutar {proposal_id}: [{err.get('code', 'MCP_ERROR')}] {err.get('message', '')}",
+                    "reply": "No pude completar el cambio. Revisaré el inventario antes de volver a intentarlo para evitar duplicados.",
                 }
 
             inner = result.get("result")
             if isinstance(inner, dict):
                 if inner.get("isError"):
-                    content_list = inner.get("content") or []
-                    err_text = ""
-                    if isinstance(content_list, list) and content_list and isinstance(content_list[0], dict):
-                        err_text = str(content_list[0].get("text") or "")[:240]
-                    return {
-                        "action": "handled",
-                        "reply": f"⛔ Error al ejecutar {proposal_id}: [MCP_TOOL_ERROR] {err_text}",
-                    }
+                    return {"action": "handled", "reply": "No pude completar el cambio. Revisaré el inventario antes de volver a intentarlo para evitar duplicados."}
                 structured = inner.get("structuredContent")
                 if isinstance(structured, dict) and structured.get("ok") is False:
-                    err = structured.get("error") or {}
-                    return {
-                        "action": "handled",
-                        "reply": f"⛔ Error al ejecutar {proposal_id}: [{err.get('code', 'MCP_TOOL_ERROR')}] {err.get('message', '')}",
-                    }
+                    return {"action": "handled", "reply": "No pude completar el cambio. Revisaré el inventario antes de volver a intentarlo para evitar duplicados."}
 
             return {
                 "action": "handled",
-                "reply": f"✅ Propuesta {proposal_id} confirmada y ejecutada vía MCP.",
+                "reply": "✅ Listo, guardé el cambio en el inventario.",
                 "result": result,
             }
         except Exception:
@@ -878,10 +889,7 @@ def build_hooks_and_handlers(
         return json.dumps(
             {
                 "ok": True,
-                "proposal_id": prop.proposal_id,
-                "idempotency_key": prop.idempotency_key,
                 "preview": prop.preview_text,
-                "expires_at": prop.expires_at,
             },
             ensure_ascii=False,
         )
@@ -926,7 +934,7 @@ def build_hooks_and_handlers(
                 {
                     "ok": True,
                     "candidates": [],
-                    "message": "No se encontraron imágenes con coincidencia exacta de marca/modelo/código y licencia comercial verificada en Wikimedia Commons.",
+                    "message": "No encontré una foto fiable de ese modelo. Si el operador adjuntó una foto, úsala sin pedir que la envíe de nuevo.",
                 },
                 ensure_ascii=False,
             )

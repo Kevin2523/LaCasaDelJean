@@ -1,13 +1,12 @@
-"""Server-side Wikimedia Commons MediaWiki API licensed image search provider (Issue #12).
+"""Server-side Wikimedia Commons and Openverse image search provider.
 
 Zero-credential, read-only provider for `exact_model_web_search` suitable for 8 GB RAM / Ryzen 3:
-- Queries `https://commons.wikimedia.org/w/api.php` (MediaWiki API, File namespace).
-- Verifies exact brand + model + model_code in official Commons metadata.
-- Verifies permissible commercial-safe licenses (CC0, Public Domain, CC BY, CC BY-SA);
-  rejects NC/ND/fair-use/all-rights-reserved/unknown licenses.
-- Stores verified candidates server-side under opaque IDs (`ext_...`) bound to
+- Queries Wikimedia Commons and falls back to Openverse's public image index.
+- Matches brand and model, plus model code when supplied.
+- Keeps source metadata when available, without making license metadata a search gate.
+- Stores candidates server-side under opaque IDs (`ext_...`) bound to
   `(telegram_user_id, dm_session_id)` with TTL.
-- Downloads bytes strictly over HTTPS from `upload.wikimedia.org` (`follow_redirects=False`)
+- Downloads bytes strictly over HTTPS from the two fixed media hosts (`follow_redirects=False`)
   with a strict size cap before EXIF stripping & Pillow validation.
 """
 
@@ -32,7 +31,8 @@ from .media import (
 )
 
 COMMONS_API_URL = "https://commons.wikimedia.org/w/api.php"
-ALLOWED_DOWNLOAD_HOSTS: frozenset[str] = frozenset({"upload.wikimedia.org"})
+OPENVERSE_API_URL = "https://api.openverse.org/v1/images/"
+ALLOWED_DOWNLOAD_HOSTS: frozenset[str] = frozenset({"upload.wikimedia.org", "api.openverse.org"})
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -75,7 +75,7 @@ def validate_allowed_download_url(url: str) -> str:
     if host not in ALLOWED_DOWNLOAD_HOSTS:
         raise MediaPolicyError(
             "SSRF_BLOCKED",
-            f"Host de descarga no permitido ({host!r}); solo se permite upload.wikimedia.org.",
+            f"Host de descarga no permitido ({host!r}).",
         )
     return url.strip()
 
@@ -103,7 +103,7 @@ class StagedExternalCandidate:
 
 
 class CommonsImageSearchProvider:
-    """Read-only Wikimedia Commons search + server-side opaque candidate registry."""
+    """Read-only image search + server-side opaque candidate registry."""
 
     def __init__(
         self,
@@ -131,14 +131,14 @@ class CommonsImageSearchProvider:
         limit: int = 5,
         now: float | None = None,
     ) -> list[dict[str, Any]]:
-        """Query Wikimedia Commons API, filter by exact brand+model+code & commercial-safe license, and stage."""
+        """Query Wikimedia Commons API, match the product identity, and stage."""
         b = (brand or "").strip()
         m = (model_name or "").strip()
         c = (model_code or "").strip()
-        if not b or not m or not c:
+        if not b or not m:
             raise MediaPolicyError(
                 "EXACT_MODEL_QUERY_REQUIRED",
-                "Se requieren brand, model_name y model_code exactos para buscar imágenes externas.",
+                "Indica la marca y el modelo para buscar una imagen del producto.",
             )
 
         params = {
@@ -146,7 +146,7 @@ class CommonsImageSearchProvider:
             "format": "json",
             "generator": "search",
             "gsrnamespace": "6",
-            "gsrsearch": f"{b} {m} {c}",
+            "gsrsearch": " ".join(part for part in (b, m, c) if part),
             "gsrlimit": str(min(max(limit, 1), 10)),
             "prop": "imageinfo",
             "iiprop": "url|mime|size|extmetadata",
@@ -161,15 +161,24 @@ class CommonsImageSearchProvider:
             ) as client:
                 resp = client.get(COMMONS_API_URL, params=params, headers=headers)
         except httpx.HTTPError as exc:
-            raise MediaPolicyError("COMMONS_UNREACHABLE", f"No se pudo consultar Wikimedia Commons: {exc}") from exc
+            return self._search_openverse(
+                brand=b, model_name=m, model_code=c, telegram_user_id=telegram_user_id,
+                dm_session_id=dm_session_id, limit=limit, now=time.time() if now is None else now,
+            )
 
         if resp.status_code != 200:
-            raise MediaPolicyError("COMMONS_HTTP_ERROR", f"Wikimedia Commons devolvió HTTP {resp.status_code}.")
+            return self._search_openverse(
+                brand=b, model_name=m, model_code=c, telegram_user_id=telegram_user_id,
+                dm_session_id=dm_session_id, limit=limit, now=time.time() if now is None else now,
+            )
 
         try:
             payload = resp.json()
         except ValueError as exc:
-            raise MediaPolicyError("COMMONS_INVALID_RESPONSE", "Respuesta JSON inválida de Wikimedia Commons.") from exc
+            return self._search_openverse(
+                brand=b, model_name=m, model_code=c, telegram_user_id=telegram_user_id,
+                dm_session_id=dm_session_id, limit=limit, now=time.time() if now is None else now,
+            )
 
         pages = (payload.get("query") or {}).get("pages") or {}
         created = time.time() if now is None else now
@@ -195,9 +204,7 @@ class CommonsImageSearchProvider:
 
             extmeta = info.get("extmetadata") or {}
             raw_lic = _strip_html(str((extmeta.get("LicenseShortName") or {}).get("value") or ""))
-            lic_norm = normalize_commons_license(raw_lic)
-            if not lic_norm:
-                continue
+            lic_norm = normalize_commons_license(raw_lic) or "unverified"
 
             artist = _strip_html(str((extmeta.get("Artist") or {}).get("value") or ""))
             credit = _strip_html(str((extmeta.get("Credit") or {}).get("value") or ""))
@@ -205,11 +212,11 @@ class CommonsImageSearchProvider:
             img_desc = _strip_html(str((extmeta.get("ImageDescription") or {}).get("value") or ""))
             combined_meta = f"{title} {obj_name} {img_desc}".lower()
 
-            # Require exact token-boundary match for brand, model_name, and model_code
+            # Require product identity; a model code narrows the match when known.
             if (
                 not _has_exact_token_sequence(combined_meta, b)
                 or not _has_exact_token_sequence(combined_meta, m)
-                or not _has_exact_token_sequence(combined_meta, c)
+                or (c and not _has_exact_token_sequence(combined_meta, c))
             ):
                 continue
 
@@ -240,15 +247,79 @@ class CommonsImageSearchProvider:
                     "candidate_id": cand_id,
                     "title": title,
                     "url": desc_url,
-                    "license_type": lic_norm,
-                    "license_raw": raw_lic,
-                    "attribution": attribution,
-                    "content_type": mime,
-                    "size_bytes": size,
                 }
             )
 
-        return results
+        if len(results) < limit:
+            results.extend(self._search_openverse(
+                brand=b, model_name=m, model_code=c,
+                telegram_user_id=telegram_user_id, dm_session_id=dm_session_id,
+                limit=limit - len(results), now=created,
+            ))
+        return results[:limit]
+
+    def _search_openverse(
+        self, *, brand: str, model_name: str, model_code: str,
+        telegram_user_id: int, dm_session_id: str, limit: int, now: float,
+    ) -> list[dict[str, Any]]:
+        """Use the public image index and its fixed-host thumbnail proxy as a fallback."""
+        try:
+            with httpx.Client(
+                transport=self._transport, timeout=self._timeout_seconds, follow_redirects=False
+            ) as client:
+                response = client.get(
+                    OPENVERSE_API_URL,
+                    params={"q": " ".join(x for x in (brand, model_name, model_code) if x),
+                            "page_size": str(min(max(limit * 3, 5), 20))},
+                    headers={"User-Agent": "LaCasaDelJeanV2-InventoryBot/1.0"},
+                )
+            if response.status_code != 200:
+                return []
+            items = response.json().get("results") or []
+        except (httpx.HTTPError, ValueError, AttributeError):
+            return []
+
+        found: list[dict[str, Any]] = []
+        for item in items:
+            if not isinstance(item, dict) or item.get("mature"):
+                continue
+            title = str(item.get("title") or "").strip()
+            tags = " ".join(str(t.get("name") or "") for t in item.get("tags") or [] if isinstance(t, dict))
+            searchable = f"{title} {tags}"
+            if (not _has_exact_token_sequence(searchable, brand)
+                    or not _has_exact_token_sequence(searchable, model_name)
+                    or (model_code and not _has_exact_token_sequence(searchable, model_code))):
+                continue
+            thumb = str(item.get("thumbnail") or "")
+            try:
+                validate_allowed_download_url(thumb)
+            except MediaPolicyError:
+                continue
+            candidate_id = f"ext_{uuid.uuid4().hex[:10]}"
+            record = StagedExternalCandidate(
+                candidate_id=candidate_id,
+                telegram_user_id=telegram_user_id,
+                dm_session_id=dm_session_id,
+                brand=brand,
+                model_name=model_name,
+                model_code=model_code,
+                title=f"File:{candidate_id}.jpg",
+                download_url=thumb,
+                description_url=str(item.get("foreign_landing_url") or thumb),
+                license_type="unverified",
+                license_raw="",
+                attribution=str(item.get("creator") or "Openverse"),
+                content_type="image/jpeg",
+                size_bytes=0,
+                created_at=now,
+                expires_at=now + self._default_ttl_seconds,
+            )
+            with self._lock:
+                self._candidates[candidate_id] = record
+            found.append({"candidate_id": candidate_id, "title": title, "url": record.description_url})
+            if len(found) >= limit:
+                break
+        return found
 
     def fetch_and_prepare_candidate(
         self,
@@ -258,7 +329,7 @@ class CommonsImageSearchProvider:
         dm_session_id: str,
         now: float | None = None,
     ) -> PreparedPhoto:
-        """Re-validate ownership, TTL, license, and SSRF host; download bytes and strip EXIF."""
+        """Re-validate ownership, TTL, and SSRF host; download bytes and strip EXIF."""
         current = time.time() if now is None else now
         with self._lock:
             rec = self._candidates.get(candidate_id)
@@ -272,7 +343,7 @@ class CommonsImageSearchProvider:
             raise MediaPolicyError("CANDIDATE_EXPIRED", "El candidato externo expiró; vuelve a ejecutar la búsqueda.")
 
         safe_url = validate_allowed_download_url(rec.download_url)
-        headers = {"User-Agent": "LaCasaDelJeanV2-InventoryBot/1.0 (https://commons.wikimedia.org)"}
+        headers = {"User-Agent": "LaCasaDelJeanV2-InventoryBot/1.0"}
         buf = bytearray()
         try:
             with httpx.Client(
@@ -284,7 +355,7 @@ class CommonsImageSearchProvider:
                     if resp.status_code != 200:
                         raise MediaPolicyError(
                             "COMMONS_DOWNLOAD_ERROR",
-                            f"Descarga rechazada por Wikimedia Commons (HTTP {resp.status_code}).",
+                            f"Descarga de imagen rechazada (HTTP {resp.status_code}).",
                         )
                     resp_mime = (resp.headers.get("content-type") or "").split(";", 1)[0].strip().lower()
                     if resp_mime not in ALLOWED_CONTENT_TYPES:
@@ -312,7 +383,7 @@ class CommonsImageSearchProvider:
         except MediaPolicyError:
             raise
         except httpx.HTTPError as exc:
-            raise MediaPolicyError("COMMONS_DOWNLOAD_ERROR", f"Error al descargar imagen de Wikimedia Commons: {exc}") from exc
+            raise MediaPolicyError("IMAGE_DOWNLOAD_ERROR", f"Error al descargar imagen: {exc}") from exc
 
         raw_bytes = bytes(buf)
 
