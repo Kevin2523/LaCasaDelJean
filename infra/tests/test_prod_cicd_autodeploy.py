@@ -319,7 +319,9 @@ exit 0
     assert "profiles=[]" in lines[3]
     assert f"sha256:{'1' * 64}" in lines[3]
     assert lines[4] == "exec args=exec -T api alembic upgrade head"
-    assert "https://lacasadeljean.mena.date" not in lines[5]
+    assert "chown -R 100:101 /app/storage/media" in lines[5]
+    assert "test -w /app/storage/media" in lines[6]
+    assert "https://lacasadeljean.mena.date" not in lines[7]
 
     # 3. Segunda ejecución idempotente (sin backup ni up)
     count_before = len(lines)
@@ -366,11 +368,13 @@ exit 0
         ["bash", str(script), str(env_file_tunnel)], env=base_env, capture_output=True, text=True
     )
     assert r_prof.returncode == 0, r_prof.stderr
-    tail = events_log.read_text(encoding="utf-8").splitlines()[-4:]
+    tail = events_log.read_text(encoding="utf-8").splitlines()[-6:]
     assert tail[0] == "backup"
     assert "profiles=[tunnel]" in tail[1]
     assert tail[2] == "exec args=exec -T api alembic upgrade head"
-    assert "https://lacasadeljean.mena.date" in tail[3]
+    assert "chown -R 100:101 /app/storage/media" in tail[3]
+    assert "test -w /app/storage/media" in tail[4]
+    assert "https://lacasadeljean.mena.date" in tail[5]
 
     # 7. Perfil mcp aprobado sí descarga imagen mcp
     events_before_mcp = len(events_log.read_text(encoding="utf-8").splitlines())
@@ -562,6 +566,8 @@ echo "smoke" >> '{core_events}'
     assert core_log_lines == [
         "up -d --no-build --remove-orphans",
         "exec -T api alembic upgrade head",
+        "exec -T -u 0:0 api sh -c mkdir -p /app/storage/media/products && chown -R 100:101 /app/storage/media",
+        "exec -T api test -w /app/storage/media",
         "smoke",
         "post_bootstrap_backup",
     ]
