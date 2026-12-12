@@ -178,20 +178,28 @@ interface ColorSwatchOption {
               </button>
 
               @if (sizeOpen()) {
-                <div class="mt-3 flex flex-wrap gap-1.5">
-                  @for (s of commonSizes; track s) {
-                    <button
-                      type="button"
-                      (click)="toggleSize(s)"
-                      class="min-w-[38px] rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors"
-                      [ngClass]="
-                        size === s
-                          ? 'border-denim bg-denim text-white font-semibold'
-                          : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
-                      "
-                    >
-                      {{ s }}
-                    </button>
+                <div class="mt-3 space-y-3">
+                  @for (group of sizeGroups; track group.label) {
+                    <div>
+                      <p class="mb-2 text-xs font-medium text-ink-secondary">{{ group.label }}</p>
+                      <div class="flex flex-wrap gap-1.5">
+                        @for (s of group.values; track s) {
+                          <button
+                            type="button"
+                            (click)="toggleSize(s)"
+                            [attr.aria-pressed]="size === s"
+                            class="min-w-[38px] rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors"
+                            [ngClass]="
+                              size === s
+                                ? 'border-denim bg-denim text-white font-semibold'
+                                : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                            "
+                          >
+                            {{ s }}
+                          </button>
+                        }
+                      </div>
+                    </div>
                   }
                 </div>
               }
@@ -459,7 +467,13 @@ interface ColorSwatchOption {
   `,
 })
 export class CatalogPageComponent implements OnInit, OnDestroy {
-  readonly commonSizes = ['28', '30', '32', '34', '36', 'S', 'M', 'L', 'XL'];
+  readonly sizeGroups = [
+    {
+      label: 'Numéricas (incluye zapatillas 28–45)',
+      values: Array.from({ length: 18 }, (_, index) => String(index + 28)),
+    },
+    { label: 'Letras', values: ['S', 'M', 'L', 'XL'] },
+  ];
   readonly colorSwatches: ColorSwatchOption[] = [
     { label: 'Azul Índigo', value: 'Azul Índigo', hex: '#162d4c' },
     { label: 'Azul Medio', value: 'Azul Medio', hex: '#3b6496' },

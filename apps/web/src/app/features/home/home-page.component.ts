@@ -1,5 +1,5 @@
 import { CommonModule } from '@angular/common';
-import { Component, Inject, OnInit, computed, signal } from '@angular/core';
+import { Component, Inject, OnInit, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { forkJoin } from 'rxjs';
 import { WHATSAPP_NUMBER } from '../../core/config/api-config';
@@ -21,13 +21,8 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
         <div class="grid items-center gap-10 lg:grid-cols-12 lg:gap-12">
           <!-- Left Copy Column -->
           <div class="lg:col-span-5">
-            <p class="text-xs font-semibold uppercase tracking-[0.18em] text-terracotta">
-              Colección Denim · Panamá
-            </p>
-            <div class="mt-2.5 h-[2px] w-10 rounded-full bg-terracotta" aria-hidden="true"></div>
-
-            <h1 class="mt-5 font-editorial text-4xl font-bold leading-[1.06] tracking-tight text-denim sm:text-5xl lg:text-[3.5rem]">
-              Denim hecho para durar
+            <h1 class="font-editorial text-4xl font-bold leading-[1.08] tracking-tight text-denim sm:text-5xl lg:text-[3.25rem]">
+              Bienvenido a La Casa del Jean
             </h1>
 
             <div class="mt-7 flex flex-wrap items-center gap-3.5">
@@ -60,34 +55,9 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
                 height="800"
                 fetchpriority="high"
                 (error)="onHeroImageError($event)"
-                alt="Jeans denim doblados con costuras en contraste sobre fondo azul marino"
+                alt="Jeans doblados sobre fondo azul marino"
                 class="h-full w-full object-cover object-center"
               />
-
-              <!-- Minimal Top-Left Label -->
-              <div class="absolute left-6 top-6 border-l-2 border-terracotta pl-3">
-                <p class="text-sm font-medium text-white sm:text-base">
-                  {{ activeSlide() }}
-                </p>
-              </div>
-
-              <!-- Bottom-Left Slide Indicator -->
-              <div class="absolute bottom-5 left-6 flex items-center gap-2" role="group" aria-label="Destacados de colección">
-                @for (slide of heroSlides; track slide; let idx = $index) {
-                  <button
-                    type="button"
-                    (click)="selectSlide(idx)"
-                    [attr.aria-label]="'Mostrar ' + slide"
-                    [attr.aria-pressed]="activeSlideIndex() === idx"
-                    class="h-2.5 rounded-full transition-all"
-                    [ngClass]="
-                      activeSlideIndex() === idx
-                        ? 'w-5 bg-terracotta ring-1 ring-white/80'
-                        : 'w-2.5 border border-white/70 bg-transparent hover:bg-white/30'
-                    "
-                  ></button>
-                }
-              </div>
             </div>
           </div>
         </div>
@@ -263,10 +233,6 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
   `,
 })
 export class HomePageComponent implements OnInit {
-  readonly heroSlides = ['Denim clásico', 'Tiro alto & slim', 'Chaquetas PAB'];
-  readonly activeSlideIndex = signal(0);
-  readonly activeSlide = computed(() => this.heroSlides[this.activeSlideIndex()]);
-
   readonly loading = signal(true);
   readonly errorMessage = signal<string | null>(null);
   readonly categories = signal<CategorySummary[]>([]);
@@ -282,10 +248,6 @@ export class HomePageComponent implements OnInit {
 
   ngOnInit(): void {
     this.loadHomeData();
-  }
-
-  selectSlide(index: number): void {
-    this.activeSlideIndex.set(index);
   }
 
   loadHomeData(): void {
