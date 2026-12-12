@@ -248,8 +248,10 @@ def test_hermes_config_restricts_telegram_to_inventory_toolset() -> None:
         encoding="utf-8"
     )
     assert "propose_inventory_write" in soul_text
+    assert "Sí, hazlo" in soul_text
     assert "Vale, hazlo" in soul_text
-    assert "No muestres `prop_...`" in soul_text
+    assert "prop_" not in soul_text
+    assert "No muestres códigos internos" in soul_text
 
 
 def test_hermes_openai_codex_uses_compatible_model_default(
