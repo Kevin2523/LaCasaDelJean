@@ -24,7 +24,44 @@ interface ColorSwatchOption {
   standalone: true,
   imports: [CommonModule, FormsModule, ProductCardComponent, StateBannerComponent],
   template: `
-    <div class="mx-auto max-w-[1360px] px-4 py-8 md:px-8 md:py-10">
+    <div class="mx-auto max-w-[1360px] px-4 py-6 md:px-8 md:py-8">
+      <!-- Compact Horizontal Category Strip -->
+      @if (categories().length > 0) {
+        <nav
+          aria-label="Categorías rápidas"
+          class="mb-6 flex items-center gap-1.5 overflow-x-auto rounded-2xl border border-border bg-white p-1.5 shadow-[0_2px_10px_rgba(22,45,76,0.04)]"
+        >
+          <button
+            type="button"
+            (click)="selectCategory('')"
+            [attr.aria-pressed]="categorySlug === ''"
+            class="shrink-0 rounded-xl px-4 py-2 text-sm font-semibold transition-colors"
+            [ngClass]="
+              categorySlug === ''
+                ? 'bg-denim text-white shadow-xs'
+                : 'text-ink-secondary hover:bg-cream-warm/80 hover:text-denim'
+            "
+          >
+            Todas
+          </button>
+          @for (cat of categories(); track cat.id) {
+            <button
+              type="button"
+              (click)="selectCategory(cat.slug)"
+              [attr.aria-pressed]="categorySlug === cat.slug"
+              class="shrink-0 rounded-xl px-4 py-2 text-sm font-medium transition-colors"
+              [ngClass]="
+                categorySlug === cat.slug
+                  ? 'bg-denim font-semibold text-white shadow-xs'
+                  : 'text-ink-secondary hover:bg-cream-warm/80 hover:text-denim'
+              "
+            >
+              {{ cat.name }}
+            </button>
+          }
+        </nav>
+      }
+
       <div class="grid items-start gap-8 lg:grid-cols-[270px_minmax(0,1fr)]">
         <!-- Mobile Filters Toggle Bar -->
         <div class="flex items-center justify-between gap-3 lg:hidden">
@@ -170,7 +207,12 @@ interface ColorSwatchOption {
                 [attr.aria-expanded]="sizeOpen()"
                 class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
               >
-                <span>Talla</span>
+                <span class="flex items-center gap-2">
+                  <span>Talla</span>
+                  <span class="text-xs font-normal text-ink-secondary">
+                    {{ size ? size : 'Todas' }}
+                  </span>
+                </span>
                 <svg
                   class="h-4 w-4 text-ink-secondary transition-transform"
                   [class.rotate-180]="!sizeOpen()"
@@ -186,6 +228,20 @@ interface ColorSwatchOption {
 
               @if (sizeOpen()) {
                 <div class="mt-3 space-y-3">
+                  <button
+                    type="button"
+                    (click)="clearSizeFilter()"
+                    [attr.aria-pressed]="!size"
+                    class="inline-flex w-full items-center justify-between rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+                    [ngClass]="
+                      !size
+                        ? 'border-denim bg-denim text-white font-semibold'
+                        : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                    "
+                  >
+                    <span>Todas las tallas</span>
+                    <span class="text-[11px] opacity-85">Sin filtro</span>
+                  </button>
                   @for (group of sizeGroups; track group.label) {
                     <div>
                       <p class="mb-2 text-xs font-medium text-ink-secondary">{{ group.label }}</p>
@@ -310,7 +366,12 @@ interface ColorSwatchOption {
                 [attr.aria-expanded]="priceOpen()"
                 class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
               >
-                <span>Precio (B/.)</span>
+                <span class="flex items-center gap-2">
+                  <span>Precio (B/.)</span>
+                  <span class="text-xs font-normal text-ink-secondary">
+                    {{ minPricePab !== '' || maxPricePab !== '' ? 'Activo' : 'Todos' }}
+                  </span>
+                </span>
                 <svg
                   class="h-4 w-4 text-ink-secondary transition-transform"
                   [class.rotate-180]="!priceOpen()"
@@ -325,50 +386,91 @@ interface ColorSwatchOption {
               </button>
 
               @if (priceOpen()) {
-                <div class="mt-3 flex items-center gap-2">
-                  <div class="flex-1">
-                    <label for="min-price" class="sr-only">Precio mínimo B/.</label>
-                    <input
-                      id="min-price"
-                      name="minPrice"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      [(ngModel)]="minPricePab"
-                      placeholder="Mínimo"
-                      class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
-                    />
-                  </div>
-                  <span class="text-ink-muted">–</span>
-                  <div class="flex-1">
-                    <label for="max-price" class="sr-only">Precio máximo B/.</label>
-                    <input
-                      id="max-price"
-                      name="maxPrice"
-                      type="number"
-                      min="0"
-                      step="0.01"
-                      [(ngModel)]="maxPricePab"
-                      placeholder="Máximo"
-                      class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
-                    />
+                <div class="mt-3 space-y-2.5">
+                  <button
+                    type="button"
+                    (click)="clearPriceFilter()"
+                    [attr.aria-pressed]="minPricePab === '' && maxPricePab === ''"
+                    class="inline-flex w-full items-center justify-between rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+                    [ngClass]="
+                      minPricePab === '' && maxPricePab === ''
+                        ? 'border-denim bg-denim text-white font-semibold'
+                        : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                    "
+                  >
+                    <span>Todos los precios</span>
+                    <span class="text-[11px] opacity-85">Sin filtro</span>
+                  </button>
+
+                  <div class="flex items-center gap-2">
+                    <div class="flex-1">
+                      <label for="min-price" class="sr-only">Precio mínimo B/.</label>
+                      <input
+                        id="min-price"
+                        name="minPrice"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        [(ngModel)]="minPricePab"
+                        placeholder="Mínimo"
+                        class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
+                      />
+                    </div>
+                    <span class="text-ink-muted">–</span>
+                    <div class="flex-1">
+                      <label for="max-price" class="sr-only">Precio máximo B/.</label>
+                      <input
+                        id="max-price"
+                        name="maxPrice"
+                        type="number"
+                        min="0"
+                        step="0.01"
+                        [(ngModel)]="maxPricePab"
+                        placeholder="Máximo"
+                        class="w-full rounded-lg border border-border-strong bg-white px-3 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
+                      />
+                    </div>
                   </div>
                 </div>
               }
             </div>
 
-            <!-- In Stock -->
+            <!-- Availability -->
             <div class="border-t border-border pt-4">
-              <label class="flex cursor-pointer items-center gap-2.5 text-sm text-ink-secondary">
-                <input
-                  type="checkbox"
-                  name="inStockOnly"
-                  [(ngModel)]="inStockOnly"
-                  (ngModelChange)="applyFilters(1)"
-                  class="h-4 w-4 rounded border-border-strong accent-denim"
-                />
-                <span>Solo prendas disponibles</span>
-              </label>
+              <div class="mb-2.5 flex items-center justify-between text-sm font-semibold text-ink">
+                <span>Disponibilidad</span>
+                <span class="text-xs font-normal text-ink-secondary">
+                  {{ inStockOnly ? 'Disponibles' : 'Todos' }}
+                </span>
+              </div>
+              <div class="grid grid-cols-2 gap-1.5" role="group" aria-label="Filtrar por disponibilidad">
+                <button
+                  type="button"
+                  (click)="setAvailability(false)"
+                  [attr.aria-pressed]="!inStockOnly"
+                  class="rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors"
+                  [ngClass]="
+                    !inStockOnly
+                      ? 'border-denim bg-denim text-white font-semibold'
+                      : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                  "
+                >
+                  Todos
+                </button>
+                <button
+                  type="button"
+                  (click)="setAvailability(true)"
+                  [attr.aria-pressed]="inStockOnly"
+                  class="rounded-lg border px-2.5 py-1.5 text-center text-xs font-medium transition-colors"
+                  [ngClass]="
+                    inStockOnly
+                      ? 'border-denim bg-denim text-white font-semibold'
+                      : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                  "
+                >
+                  Disponibles
+                </button>
+              </div>
             </div>
 
             <!-- Apply Filters Button -->
@@ -665,6 +767,31 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
 
   toggleSize(selectedSize: string): void {
     this.size = this.size === selectedSize ? '' : selectedSize;
+    this.applyFilters(1);
+  }
+
+  clearSizeFilter(): void {
+    if (!this.size) {
+      return;
+    }
+    this.size = '';
+    this.applyFilters(1);
+  }
+
+  clearPriceFilter(): void {
+    if (this.minPricePab === '' && this.maxPricePab === '') {
+      return;
+    }
+    this.minPricePab = '';
+    this.maxPricePab = '';
+    this.applyFilters(1);
+  }
+
+  setAvailability(onlyInStock: boolean): void {
+    if (this.inStockOnly === onlyInStock) {
+      return;
+    }
+    this.inStockOnly = onlyInStock;
     this.applyFilters(1);
   }
 

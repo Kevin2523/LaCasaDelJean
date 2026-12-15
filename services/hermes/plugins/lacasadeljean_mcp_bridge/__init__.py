@@ -942,8 +942,63 @@ def build_plugin_components(
                 out["variants"] = new_variants
             return out
 
+        _CANONICAL_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+            ("zapatillas", ("zapatilla", "zapatillas", "tenis", "sneaker", "sneakers", "calzado", "new balance", "nike", "adidas", "puma", "converse", "vans", "jordan", "reebok", "asics")),
+            ("carteras", ("cartera", "carteras", "bolso", "bolsos", "billetera", "mochila", "bandolera")),
+            ("reloj", ("reloj", "relojes", "watch", "smartwatch", "cronografo")),
+            ("sueter", ("sueter", "sueteres", "sweater", "hoodie", "sudadera", "buso", "buzo", "abrigo", "pullover")),
+            ("chancletas", ("chancleta", "chancletas", "sandalia", "sandalias", "chancla", "chanclas", "slide", "slides", "crocs")),
+            ("perfumes", ("perfume", "perfumes", "fragancia", "colonia", "eau de parfum", "eau de toilette", "locion")),
+            ("gorras", ("gorra", "gorras", "cap", "visera", "sombrero", "beanie")),
+            ("medias", ("media", "medias", "calcetin", "calcetines", "socks", "tobillera")),
+            ("pantalones", ("pantalon", "pantalones", "jean", "jeans", "denim", "jogger", "cargo", "chino")),
+        )
+        _CANONICAL_CATEGORY_SLUGS = {slug for slug, _ in _CANONICAL_CATEGORY_KEYWORDS}
+        _CANONICAL_CATEGORY_LABELS_TEXT = (
+            "Zapatillas, Carteras, Reloj, Pantalones, Suéter, Chancletas, Perfumes, Gorras o Medias"
+        )
+
+        def _norm_cat(value: Any) -> str:
+            if not value:
+                return ""
+            decomposed = unicodedata.normalize("NFKD", str(value))
+            stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+            return re.sub(r"\s+", " ", stripped.strip().lower())
+
+        def _infer_proposal_category_slug(p_args: dict[str, Any]) -> str | None:
+            for key in ("category_slug", "category_name"):
+                norm = _norm_cat(p_args.get(key))
+                if not norm:
+                    continue
+                if norm in _CANONICAL_CATEGORY_SLUGS:
+                    return norm
+                for slug, keywords in _CANONICAL_CATEGORY_KEYWORDS:
+                    if any(kw in norm for kw in keywords):
+                        return slug
+            combined = _norm_cat(f"{p_args.get('name') or ''} {p_args.get('description') or ''}")
+            if combined:
+                for slug, keywords in _CANONICAL_CATEGORY_KEYWORDS:
+                    if any(kw in combined for kw in keywords):
+                        return slug
+            return None
+
         try:
             canonical_action = normalize_tool_name(action)
+            if canonical_action == "create_complete_product" and not str(proposal_args.get("category_id") or "").strip():
+                inferred_cat = _infer_proposal_category_slug(proposal_args)
+                if inferred_cat is None:
+                    return json.dumps(
+                        {
+                            "status": "needs_category",
+                            "error": "needs_category",
+                            "message": (
+                                "No pude identificar la categoría de este producto. "
+                                f"¿En cuál de estas categorías deseas ubicarlo? {_CANONICAL_CATEGORY_LABELS_TEXT}."
+                            ),
+                        },
+                        ensure_ascii=False,
+                    )
+                proposal_args["category_slug"] = inferred_cat
             proposal_args = _autofill_product_identifiers(canonical_action, proposal_args)
             if canonical_action == "attach_product_photo" or (
                 canonical_action == "create_complete_product"

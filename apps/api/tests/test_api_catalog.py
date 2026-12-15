@@ -267,7 +267,10 @@ def test_public_catalog_filters_pagination_and_publication_isolation(
     cats = public_client.get("/api/v1/categories")
     assert cats.status_code == 200
     cat_slugs = [c["slug"] for c in cats.json()["items"]]
-    assert cat_slugs == ["jeans-slim", "chaquetas-denim"]
+    assert "jeans-slim" in cat_slugs
+    assert "chaquetas-denim" in cat_slugs
+    assert "zapatillas" in cat_slugs
+    assert data["cat_inactive"]["slug"] not in cat_slugs
 
     # Inactive category returns 404
     assert public_client.get(f"/api/v1/categories/{data['cat_inactive']['id']}").status_code == 404

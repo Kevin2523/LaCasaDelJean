@@ -130,4 +130,18 @@ describe('ProductDetailPageComponent (direct WhatsApp inquiry)', () => {
     expect(decoded).toContain('Talla: 32');
     expect(decoded).toContain('B/. 39.95');
   });
+
+  it('renders the main product image with natural aspect ratio and bounded max height without cropping', () => {
+    const fixture = TestBed.createComponent(ProductDetailPageComponent);
+    fixture.detectChanges();
+
+    const el = fixture.nativeElement as HTMLElement;
+    const mainImg = el.querySelector('img') as HTMLImageElement | null;
+    expect(mainImg).toBeTruthy();
+    expect(mainImg?.className).toContain('object-contain');
+    expect(mainImg?.className).toContain('h-auto');
+    expect(mainImg?.className).toContain('max-h-[380px]');
+    expect(mainImg?.className).not.toContain('aspect-[4/5]');
+    expect(mainImg?.className).not.toContain('object-cover');
+  });
 });

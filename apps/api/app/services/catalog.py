@@ -5,6 +5,8 @@ from __future__ import annotations
 import hashlib
 import io
 import math
+import re
+import unicodedata
 import uuid
 from decimal import Decimal
 from pathlib import Path
@@ -712,20 +714,128 @@ def archive_product(
     return get_product_admin(session, product.id)
 
 
+CANONICAL_CATEGORIES: tuple[tuple[str, str, str, int], ...] = (
+    ("Zapatillas", "zapatillas", "Zapatillas y calzado urbano.", 1),
+    ("Carteras", "carteras", "Carteras, bolsos y accesorios de mano.", 2),
+    ("Reloj", "reloj", "Relojes de pulsera y accesorios.", 3),
+    ("Pantalones", "pantalones", "Jeans y pantalones para toda ocasión.", 4),
+    ("Suéter", "sueter", "Suéteres, abrigos y prendas superiores.", 5),
+    ("Chancletas", "chancletas", "Chancletas y sandalias cómodas.", 6),
+    ("Perfumes", "perfumes", "Perfumes y fragancias.", 7),
+    ("Gorras", "gorras", "Gorras y accesorios de cabeza.", 8),
+    ("Medias", "medias", "Medias y calcetines.", 9),
+)
+
+_CANONICAL_CATEGORY_BY_SLUG: dict[str, tuple[str, str, str, int]] = {
+    slug: entry for entry in CANONICAL_CATEGORIES for _, slug, _, _ in (entry,)
+}
+
+_CATEGORY_KEYWORDS: tuple[tuple[str, tuple[str, ...]], ...] = (
+    (
+        "zapatillas",
+        (
+            "zapatilla",
+            "zapatillas",
+            "tenis",
+            "sneaker",
+            "sneakers",
+            "calzado",
+            "new balance",
+            "nike",
+            "adidas",
+            "puma",
+            "converse",
+            "vans",
+            "jordan",
+            "reebok",
+            "asics",
+        ),
+    ),
+    (
+        "carteras",
+        ("cartera", "carteras", "bolso", "bolsos", "billetera", "mochila", "bandolera"),
+    ),
+    (
+        "reloj",
+        ("reloj", "relojes", "watch", "smartwatch", "cronografo"),
+    ),
+    (
+        "sueter",
+        ("sueter", "sueteres", "sweater", "hoodie", "sudadera", "buso", "buzo", "abrigo", "pullover"),
+    ),
+    (
+        "chancletas",
+        ("chancleta", "chancletas", "sandalia", "sandalias", "chancla", "chanclas", "slide", "slides", "crocs"),
+    ),
+    (
+        "perfumes",
+        ("perfume", "perfumes", "fragancia", "colonia", "eau de parfum", "eau de toilette", "locion"),
+    ),
+    (
+        "gorras",
+        ("gorra", "gorras", "cap", "visera", "sombrero", "beanie"),
+    ),
+    (
+        "medias",
+        ("media", "medias", "calcetin", "calcetines", "socks", "tobillera"),
+    ),
+    (
+        "pantalones",
+        ("pantalon", "pantalones", "jean", "jeans", "denim", "jogger", "cargo", "chino"),
+    ),
+)
+
+
+def _normalize_category_text(value: str | None) -> str:
+    if not value:
+        return ""
+    decomposed = unicodedata.normalize("NFKD", value)
+    stripped = "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+    return re.sub(r"\s+", " ", stripped.strip().lower())
+
+
+def infer_canonical_category_slug(
+    *,
+    category_slug: str | None = None,
+    category_name: str | None = None,
+    product_name: str | None = None,
+    product_description: str | None = None,
+) -> str | None:
+    """Infer one of the 9 canonical category slugs from explicit hints or product text."""
+    for candidate in (category_slug, category_name):
+        norm = _normalize_category_text(candidate)
+        if not norm:
+            continue
+        if norm in _CANONICAL_CATEGORY_BY_SLUG:
+            return norm
+        for slug, keywords in _CATEGORY_KEYWORDS:
+            if any(kw in norm for kw in keywords):
+                return slug
+
+    combined = _normalize_category_text(f"{product_name or ''} {product_description or ''}")
+    if combined:
+        for slug, keywords in _CATEGORY_KEYWORDS:
+            if any(kw in combined for kw in keywords):
+                return slug
+    return None
+
+
 def _resolve_or_create_default_category(
     session: Session,
     *,
     category_id: uuid.UUID | None,
     category_slug: str | None = None,
     category_name: str | None = None,
+    product_name: str | None = None,
+    product_description: str | None = None,
     actor_user_id: uuid.UUID | None = None,
     request_id: str | None = None,
 ) -> uuid.UUID:
-    """Resolve explicit category_id or match/create a safe default category when omitted."""
+    """Resolve explicit category_id or match/create a canonical category when omitted."""
     if category_id is not None:
         return category_id
 
-    slug_clean = (category_slug or "").strip().lower()
+    slug_clean = _normalize_category_text(category_slug)
     if slug_clean:
         cat = session.scalar(select(Category).where(Category.slug == slug_clean))
         if cat is not None:
@@ -737,34 +847,37 @@ def _resolve_or_create_default_category(
         if cat is not None:
             return cat.id
 
-    # If a single or default 'general' category exists, reuse it; otherwise pick the first active category.
-    general = session.scalar(select(Category).where(Category.slug == "general"))
-    if general is not None:
-        return general.id
-
-    first_active = session.scalar(
-        select(Category)
-        .where(Category.is_active.is_(True))
-        .order_by(Category.display_order.asc(), Category.created_at.asc())
-        .limit(1)
+    inferred_slug = infer_canonical_category_slug(
+        category_slug=category_slug,
+        category_name=category_name,
+        product_name=product_name,
+        product_description=product_description,
     )
-    if first_active is not None:
-        return first_active.id
+    if inferred_slug is not None:
+        existing_inferred = session.scalar(select(Category).where(Category.slug == inferred_slug))
+        if existing_inferred is not None:
+            return existing_inferred.id
+        canonical_name, canonical_slug, canonical_desc, canonical_order = _CANONICAL_CATEGORY_BY_SLUG[inferred_slug]
+        created_canonical = create_category(
+            session,
+            CategoryCreate(
+                name=canonical_name,
+                slug=canonical_slug,
+                description=canonical_desc,
+                display_order=canonical_order,
+                is_active=True,
+            ),
+            actor_user_id=actor_user_id,
+            request_id=request_id,
+        )
+        return created_canonical.id
 
-    # Database has no categories yet (e.g. fresh PROD): create a deterministic 'General' category.
-    created = create_category(
-        session,
-        CategoryCreate(
-            name="General",
-            slug="general",
-            description="Categoría general de catálogo.",
-            display_order=0,
-            is_active=True,
-        ),
-        actor_user_id=actor_user_id,
-        request_id=request_id,
+    # Ambiguous product: never create or reuse a hidden 'General' category.
+    # Require an explicit category from the 9 canonical catalog categories.
+    valid_labels = ", ".join(name for name, _, _, _ in CANONICAL_CATEGORIES)
+    raise DomainValidationError(
+        f"No se pudo determinar la categoría del producto. Indica una de las 9 categorías válidas: {valid_labels}."
     )
-    return created.id
 
 
 def create_complete_product(
@@ -784,6 +897,8 @@ def create_complete_product(
         category_id=payload.category_id,
         category_slug=payload.category_slug,
         category_name=payload.category_name,
+        product_name=payload.name,
+        product_description=payload.description,
         actor_user_id=actor_user_id,
         request_id=request_id,
     )

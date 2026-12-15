@@ -22,7 +22,7 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
         <a
           routerLink="/"
           class="group inline-flex flex-col justify-self-start leading-none focus-visible:rounded-md"
-          aria-label="La Casa del Jean — Ir al inicio"
+          aria-label="La Casa del Jean — Ir al catálogo"
         >
           <svg
             class="mb-0.5 h-[11px] w-[56px] text-terracotta transition-transform group-hover:-translate-y-0.5"
@@ -52,13 +52,6 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
             routerLink="/"
             routerLinkActive="bg-cream-warm text-denim font-semibold"
             [routerLinkActiveOptions]="{ exact: true }"
-            class="rounded-full px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:bg-cream-warm/70 hover:text-denim"
-          >
-            Inicio
-          </a>
-          <a
-            routerLink="/catalogo"
-            routerLinkActive="bg-cream-warm text-denim font-semibold"
             class="rounded-full px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:bg-cream-warm/70 hover:text-denim"
           >
             Catálogo
@@ -149,15 +142,7 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
               [routerLinkActiveOptions]="{ exact: true }"
               class="rounded-lg px-3 py-2.5 text-sm font-medium text-ink-secondary hover:bg-cream-warm"
             >
-              Inicio
-            </a>
-            <a
-              routerLink="/catalogo"
-              (click)="closeMobileMenu()"
-              routerLinkActive="bg-denim-soft text-denim font-semibold"
-              class="rounded-lg px-3 py-2.5 text-sm font-medium text-ink-secondary hover:bg-cream-warm"
-            >
-              Catálogo completo
+              Catálogo
             </a>
           </nav>
         </div>
@@ -182,7 +167,7 @@ export class HeaderComponent {
   onSearchSubmit(): void {
     const q = this.searchTerm.trim();
     this.closeMobileMenu();
-    this.router.navigate(['/catalogo'], {
+    this.router.navigate(['/'], {
       queryParams: q ? { search: q } : {},
     });
   }
