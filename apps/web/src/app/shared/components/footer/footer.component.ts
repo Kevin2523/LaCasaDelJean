@@ -30,14 +30,11 @@ import { HERO_PHOTO, PLACEHOLDER_PHOTOS } from '../../../core/utils/media-placeh
             </h2>
             <ul class="mt-3 space-y-2 text-sm text-[#e7ddd1]">
               <li>
-                <a routerLink="/" class="hover:text-white hover:underline">Inicio</a>
-              </li>
-              <li>
-                <a routerLink="/catalogo" class="hover:text-white hover:underline">Catálogo completo</a>
+                <a routerLink="/" class="hover:text-white hover:underline">Catálogo completo</a>
               </li>
               <li>
                 <a
-                  routerLink="/catalogo"
+                  routerLink="/"
                   [queryParams]="{ in_stock: 'true' }"
                   class="hover:text-white hover:underline"
                 >
