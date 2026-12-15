@@ -45,7 +45,14 @@ interface ColorSwatchOption {
             <svg class="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
               <path stroke-linecap="round" stroke-linejoin="round" d="M10.5 6h9.75M10.5 6a1.5 1.5 0 1 1-3 0m3 0a1.5 1.5 0 1 0-3 0M3.75 6H7.5m3 12h9.75m-9.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-3.75 0H7.5m9-6h3.75m-3.75 0a1.5 1.5 0 0 1-3 0m3 0a1.5 1.5 0 0 0-3 0m-9.75 0h9.75" />
             </svg>
-            Filtros
+            <span>Filtros</span>
+            @if (activeFilterChips.length > 0) {
+              <span
+                class="inline-flex h-5 min-w-5 items-center justify-center rounded-full bg-denim px-1.5 text-xs font-semibold text-white"
+              >
+                {{ activeFilterChips.length }}
+              </span>
+            }
           </button>
         </div>
 
@@ -213,7 +220,12 @@ interface ColorSwatchOption {
                 [attr.aria-expanded]="colorOpen()"
                 class="flex w-full items-center justify-between text-left text-sm font-semibold text-ink"
               >
-                <span>Color</span>
+                <span class="flex items-center gap-2">
+                  <span>Color</span>
+                  <span class="text-xs font-normal text-ink-secondary">
+                    {{ color.trim() ? color.trim() : 'Todos' }}
+                  </span>
+                </span>
                 <svg
                   class="h-4 w-4 text-ink-secondary transition-transform"
                   [class.rotate-180]="!colorOpen()"
@@ -228,19 +240,34 @@ interface ColorSwatchOption {
               </button>
 
               @if (colorOpen()) {
-                <div class="mt-3">
-                  <div class="flex flex-wrap items-center gap-2">
+                <div class="mt-3 space-y-3">
+                  <button
+                    type="button"
+                    (click)="clearColorFilter()"
+                    [attr.aria-pressed]="!color.trim()"
+                    class="inline-flex w-full items-center justify-between rounded-lg border px-3 py-1.5 text-xs font-medium transition-colors"
+                    [ngClass]="
+                      !color.trim()
+                        ? 'border-denim bg-denim text-white font-semibold'
+                        : 'border-border-strong bg-white text-ink-secondary hover:border-denim hover:text-denim'
+                    "
+                  >
+                    <span>Todos los colores</span>
+                    <span class="text-[11px] opacity-85">Sin filtro</span>
+                  </button>
+
+                  <div class="flex flex-wrap items-center gap-2" role="group" aria-label="Colores disponibles">
                     @for (swatch of colorSwatches; track swatch.value) {
                       <button
                         type="button"
                         (click)="toggleColorSwatch(swatch.value)"
                         [title]="swatch.label"
                         [attr.aria-label]="'Filtrar por color ' + swatch.label"
-                        [attr.aria-pressed]="color.toLowerCase() === swatch.value.toLowerCase()"
-                        class="h-7 w-7 rounded-full border border-black/15 transition-transform hover:scale-105"
+                        [attr.aria-pressed]="color.trim().toLowerCase() === swatch.value.toLowerCase()"
+                        class="h-7 w-7 rounded-full border border-black/20 transition-transform hover:scale-105"
                         [style.background-color]="swatch.hex"
                         [ngClass]="
-                          color.toLowerCase() === swatch.value.toLowerCase()
+                          color.trim().toLowerCase() === swatch.value.toLowerCase()
                             ? 'ring-2 ring-denim ring-offset-2'
                             : ''
                         "
@@ -258,15 +285,15 @@ interface ColorSwatchOption {
                     </button>
                   </div>
 
-                  @if (customColorOpen() || (color && !isPresetColor(color))) {
-                    <div class="mt-3">
+                  @if (customColorOpen() || (color.trim() && !isPresetColor(color.trim()))) {
+                    <div>
                       <label for="catalog-color" class="sr-only">Color personalizado</label>
                       <input
                         id="catalog-color"
                         name="color"
                         type="text"
                         [(ngModel)]="color"
-                        placeholder="Ej. Azul Índigo, Negro"
+                        placeholder="Ej. Blanco, Azul Índigo, Negro"
                         class="w-full rounded-lg border border-border-strong bg-white px-3 py-1.5 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
                       />
                     </div>
@@ -397,6 +424,33 @@ interface ColorSwatchOption {
             </div>
           </div>
 
+          @if (activeFilterChips.length > 0) {
+            <div
+              aria-label="Filtros activos"
+              class="mb-5 flex flex-wrap items-center gap-2 rounded-xl border border-border bg-cream-warm/50 px-3.5 py-2.5"
+            >
+              <span class="text-xs font-semibold text-ink-secondary">Filtros activos:</span>
+              @for (chip of activeFilterChips; track chip.key) {
+                <button
+                  type="button"
+                  (click)="removeFilter(chip.key)"
+                  [attr.aria-label]="'Quitar filtro ' + chip.label"
+                  class="inline-flex items-center gap-1.5 rounded-full border border-denim/25 bg-white px-3 py-1 text-xs font-medium text-denim transition-colors hover:border-denim hover:bg-denim hover:text-white"
+                >
+                  <span>{{ chip.label }}</span>
+                  <span aria-hidden="true" class="font-bold">×</span>
+                </button>
+              }
+              <button
+                type="button"
+                (click)="clearFilters()"
+                class="ml-auto text-xs font-semibold text-denim transition-colors hover:text-terracotta hover:underline"
+              >
+                Limpiar todos
+              </button>
+            </div>
+          }
+
           @if (loading()) {
             <div class="grid grid-cols-1 gap-6 sm:grid-cols-2 lg:grid-cols-3" aria-busy="true">
               @for (item of [1, 2, 3, 4, 5, 6]; track item) {
@@ -421,8 +475,8 @@ interface ColorSwatchOption {
           } @else if (products().length === 0) {
             <app-state-banner
               variant="empty"
-              title="No encontramos prendas con estos filtros"
-              message="Prueba ajustando la búsqueda, la talla o el rango de precios en B/. para ver más opciones."
+              [title]="hasActiveFilters ? 'No encontramos prendas con estos filtros' : 'No hay productos disponibles'"
+              [message]="emptyStateMessage"
               [actionLabel]="hasActiveFilters ? 'Limpiar filtros' : ''"
               (action)="clearFilters()"
             />
@@ -475,6 +529,7 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
     { label: 'Letras', values: ['S', 'M', 'L', 'XL'] },
   ];
   readonly colorSwatches: ColorSwatchOption[] = [
+    { label: 'Blanco', value: 'Blanco', hex: '#ffffff' },
     { label: 'Azul Índigo', value: 'Azul Índigo', hex: '#162d4c' },
     { label: 'Azul Medio', value: 'Azul Medio', hex: '#3b6496' },
     { label: 'Celeste', value: 'Celeste', hex: '#7ca2cc' },
@@ -521,16 +576,53 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
     return this.categories().find((c) => c.slug === this.categorySlug)?.name ?? null;
   }
 
+  get activeFilterChips(): Array<{
+    key: 'search' | 'category' | 'size' | 'color' | 'price' | 'inStock';
+    label: string;
+  }> {
+    const chips: Array<{
+      key: 'search' | 'category' | 'size' | 'color' | 'price' | 'inStock';
+      label: string;
+    }> = [];
+
+    if (this.search.trim()) {
+      chips.push({ key: 'search', label: `Búsqueda: ${this.search.trim()}` });
+    }
+    if (this.categorySlug) {
+      chips.push({
+        key: 'category',
+        label: `Categoría: ${this.activeCategoryName ?? this.categorySlug}`,
+      });
+    }
+    if (this.size) {
+      chips.push({ key: 'size', label: `Talla: ${this.size}` });
+    }
+    if (this.color.trim()) {
+      chips.push({ key: 'color', label: `Color: ${this.color.trim()}` });
+    }
+    if (this.minPricePab !== '' || this.maxPricePab !== '') {
+      const min = this.minPricePab !== '' ? `B/. ${this.minPricePab}` : 'B/. 0';
+      const max = this.maxPricePab !== '' ? `B/. ${this.maxPricePab}` : '∞';
+      chips.push({ key: 'price', label: `Precio: ${min} – ${max}` });
+    }
+    if (this.inStockOnly) {
+      chips.push({ key: 'inStock', label: 'Solo disponibles' });
+    }
+
+    return chips;
+  }
+
+  get emptyStateMessage(): string {
+    const chips = this.activeFilterChips;
+    if (chips.length === 0) {
+      return 'Aún no hay productos publicados en el catálogo.';
+    }
+    const activeSummary = chips.map((chip) => chip.label).join(', ');
+    return `Filtros activos: ${activeSummary}. Prueba quitando o ajustando estos filtros para ver más opciones.`;
+  }
+
   get hasActiveFilters(): boolean {
-    return Boolean(
-      this.search.trim() ||
-        this.categorySlug ||
-        this.size ||
-        this.color.trim() ||
-        this.minPricePab !== '' ||
-        this.maxPricePab !== '' ||
-        this.inStockOnly
-    );
+    return this.activeFilterChips.length > 0;
   }
 
   isPresetColor(val: string): boolean {
@@ -578,7 +670,42 @@ export class CatalogPageComponent implements OnInit, OnDestroy {
 
   toggleColorSwatch(selectedColor: string): void {
     this.color =
-      this.color.toLowerCase() === selectedColor.toLowerCase() ? '' : selectedColor;
+      this.color.trim().toLowerCase() === selectedColor.toLowerCase() ? '' : selectedColor;
+    this.applyFilters(1);
+  }
+
+  clearColorFilter(): void {
+    if (!this.color.trim() && !this.customColorOpen()) {
+      return;
+    }
+    this.color = '';
+    this.customColorOpen.set(false);
+    this.applyFilters(1);
+  }
+
+  removeFilter(key: 'search' | 'category' | 'size' | 'color' | 'price' | 'inStock'): void {
+    switch (key) {
+      case 'search':
+        this.search = '';
+        break;
+      case 'category':
+        this.categorySlug = '';
+        break;
+      case 'size':
+        this.size = '';
+        break;
+      case 'color':
+        this.color = '';
+        this.customColorOpen.set(false);
+        break;
+      case 'price':
+        this.minPricePab = '';
+        this.maxPricePab = '';
+        break;
+      case 'inStock':
+        this.inStockOnly = false;
+        break;
+    }
     this.applyFilters(1);
   }
 
