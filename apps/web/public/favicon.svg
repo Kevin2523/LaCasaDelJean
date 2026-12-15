@@ -1,0 +1,27 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" role="img" aria-label="La Casa del Jean">
+  <rect x="2" y="2" width="60" height="60" rx="14" fill="#162d4c" />
+  <path
+    d="M12 24L32 13L52 24"
+    fill="none"
+    stroke="#c86d51"
+    stroke-width="4.5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M17 31V48H29"
+    fill="none"
+    stroke="#f8f4ee"
+    stroke-width="5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+  <path
+    d="M45 31V42C45 45.8 42.2 48.5 38.2 48.5C35.8 48.5 33.9 47.6 32.8 46.1"
+    fill="none"
+    stroke="#f8f4ee"
+    stroke-width="5"
+    stroke-linecap="round"
+    stroke-linejoin="round"
+  />
+</svg>
