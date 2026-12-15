@@ -1,12 +1,12 @@
 import { CommonModule } from '@angular/common';
 import { Component, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
-import { Router, RouterLink, RouterLinkActive } from '@angular/router';
+import { Router, RouterLink } from '@angular/router';
 
 @Component({
   selector: 'app-header',
   standalone: true,
-  imports: [CommonModule, FormsModule, RouterLink, RouterLinkActive],
+  imports: [CommonModule, FormsModule, RouterLink],
   template: `
     <a
       href="#contenido-principal"
@@ -17,11 +17,11 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
 
     <!-- Main Sticky Header -->
     <header class="sticky top-0 z-40 border-b border-border bg-white/95 backdrop-blur-md">
-      <div class="mx-auto flex min-h-[74px] max-w-[1360px] items-center justify-between gap-4 px-4 md:grid md:grid-cols-[1fr_auto_1fr] md:items-center md:px-8">
+      <div class="mx-auto flex min-h-[74px] max-w-[1360px] items-center justify-between gap-4 px-4 md:px-8">
         <!-- Provisional Wordmark -->
         <a
           routerLink="/"
-          class="group inline-flex flex-col justify-self-start leading-none focus-visible:rounded-md"
+          class="group inline-flex shrink-0 flex-col leading-none focus-visible:rounded-md"
           aria-label="La Casa del Jean — Ir al catálogo"
         >
           <svg
@@ -46,76 +46,62 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
           </span>
         </a>
 
-        <!-- Desktop Nav (centered in 3-column grid) -->
-        <nav aria-label="Navegación principal" class="hidden items-center justify-self-center gap-2 md:flex">
-          <a
-            routerLink="/"
-            routerLinkActive="bg-cream-warm text-denim font-semibold"
-            [routerLinkActiveOptions]="{ exact: true }"
-            class="rounded-full px-4 py-2 text-sm font-medium text-ink-secondary transition-colors hover:bg-cream-warm/70 hover:text-denim"
-          >
-            Catálogo
-          </a>
-        </nav>
-
         <!-- Quick Search (Desktop) -->
-        <div class="hidden justify-self-end md:flex lg:w-full lg:max-w-xs xl:max-w-sm">
-          <form
-            (ngSubmit)="onSearchSubmit()"
-            role="search"
-            class="hidden w-full lg:block"
-          >
-            <label for="header-search" class="sr-only">Buscar prendas</label>
-            <div class="relative w-full">
-              <svg
-                class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-                stroke-width="2"
-                aria-hidden="true"
-              >
-                <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-4.35-4.35m0 0A7.5 7.5 0 1 0 5.65 5.65a7.5 7.5 0 0 0 11 11Z" />
-              </svg>
-              <input
-                id="header-search"
-                name="q"
-                type="search"
-                [(ngModel)]="searchTerm"
-                placeholder="Buscar jeans, chaquetas, SKU..."
-                class="w-full rounded-full border border-border bg-surface py-2 pl-10 pr-4 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:bg-white focus:outline-none"
-              />
-            </div>
-          </form>
-        </div>
+        <form
+          (ngSubmit)="onSearchSubmit()"
+          role="search"
+          class="hidden w-full max-w-xs md:block lg:max-w-sm"
+        >
+          <label for="header-search" class="sr-only">Buscar prendas</label>
+          <div class="relative w-full">
+            <svg
+              class="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-ink-muted"
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              stroke-width="2"
+              aria-hidden="true"
+            >
+              <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-4.35-4.35m0 0A7.5 7.5 0 1 0 5.65 5.65a7.5 7.5 0 0 0 11 11Z" />
+            </svg>
+            <input
+              id="header-search"
+              name="q"
+              type="search"
+              [(ngModel)]="searchTerm"
+              placeholder="Buscar jeans, zapatillas, SKU..."
+              class="w-full rounded-full border border-border bg-surface py-2 pl-10 pr-4 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:bg-white focus:outline-none"
+            />
+          </div>
+        </form>
 
-        <!-- Mobile Menu Button -->
+        <!-- Mobile Search Toggle Button -->
         <div class="flex items-center md:hidden">
           <button
             type="button"
-            (click)="toggleMobileMenu()"
-            [attr.aria-expanded]="mobileMenuOpen()"
-            aria-controls="mobile-nav"
-            aria-label="Abrir menú de navegación"
-            class="inline-flex items-center justify-center rounded-lg border border-border bg-white p-2 text-denim hover:bg-cream-warm"
+            (click)="toggleMobileSearch()"
+            [attr.aria-expanded]="mobileSearchOpen()"
+            aria-controls="mobile-search-panel"
+            aria-label="Buscar productos"
+            class="inline-flex items-center justify-center rounded-full border border-border bg-surface p-2.5 text-denim transition-colors hover:bg-cream-warm"
           >
-            @if (mobileMenuOpen()) {
+            @if (mobileSearchOpen()) {
               <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <path stroke-linecap="round" stroke-linejoin="round" d="M6 18 18 6M6 6l12 12" />
               </svg>
             } @else {
               <svg class="h-5 w-5" fill="none" viewBox="0 0 24 24" stroke="currentColor" stroke-width="2" aria-hidden="true">
-                <path stroke-linecap="round" stroke-linejoin="round" d="M3.75 6.75h16.5M3.75 12h16.5m-16.5 5.25h16.5" />
+                <path stroke-linecap="round" stroke-linejoin="round" d="m21 21-4.35-4.35m0 0A7.5 7.5 0 1 0 5.65 5.65a7.5 7.5 0 0 0 11 11Z" />
               </svg>
             }
           </button>
         </div>
       </div>
 
-      <!-- Mobile Navigation Drawer -->
-      @if (mobileMenuOpen()) {
-        <div id="mobile-nav" class="border-t border-border bg-surface px-4 py-4 md:hidden">
-          <form (ngSubmit)="onSearchSubmit()" role="search" class="mb-3">
+      <!-- Mobile Search Panel -->
+      @if (mobileSearchOpen()) {
+        <div id="mobile-search-panel" class="border-t border-border bg-surface px-4 py-3 md:hidden">
+          <form (ngSubmit)="onSearchSubmit()" role="search">
             <label for="mobile-search" class="sr-only">Buscar prendas</label>
             <div class="flex gap-2">
               <input
@@ -123,50 +109,39 @@ import { Router, RouterLink, RouterLinkActive } from '@angular/router';
                 name="mq"
                 type="search"
                 [(ngModel)]="searchTerm"
-                placeholder="Buscar jeans, color, SKU..."
-                class="flex-1 rounded-lg border border-border-strong bg-white px-3.5 py-2 text-sm text-ink placeholder:text-ink-muted"
+                placeholder="Buscar jeans, zapatillas, SKU..."
+                class="flex-1 rounded-full border border-border-strong bg-white px-4 py-2 text-sm text-ink placeholder:text-ink-muted focus:border-denim focus:outline-none"
               />
               <button
                 type="submit"
-                class="rounded-lg bg-denim px-4 py-2 text-sm font-medium text-white hover:bg-denim-deep"
+                class="rounded-full bg-denim px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-denim-deep"
               >
                 Buscar
               </button>
             </div>
           </form>
-          <nav aria-label="Navegación móvil" class="flex flex-col gap-1">
-            <a
-              routerLink="/"
-              (click)="closeMobileMenu()"
-              routerLinkActive="bg-denim-soft text-denim font-semibold"
-              [routerLinkActiveOptions]="{ exact: true }"
-              class="rounded-lg px-3 py-2.5 text-sm font-medium text-ink-secondary hover:bg-cream-warm"
-            >
-              Catálogo
-            </a>
-          </nav>
         </div>
       }
     </header>
   `,
 })
 export class HeaderComponent {
-  readonly mobileMenuOpen = signal(false);
+  readonly mobileSearchOpen = signal(false);
   searchTerm = '';
 
   constructor(private readonly router: Router) {}
 
-  toggleMobileMenu(): void {
-    this.mobileMenuOpen.update((open) => !open);
+  toggleMobileSearch(): void {
+    this.mobileSearchOpen.update((open) => !open);
   }
 
-  closeMobileMenu(): void {
-    this.mobileMenuOpen.set(false);
+  closeMobileSearch(): void {
+    this.mobileSearchOpen.set(false);
   }
 
   onSearchSubmit(): void {
     const q = this.searchTerm.trim();
-    this.closeMobileMenu();
+    this.closeMobileSearch();
     this.router.navigate(['/'], {
       queryParams: q ? { search: q } : {},
     });
