@@ -1024,7 +1024,10 @@ def test_post_gateway_admission_never_raises_fail_open_on_unexpected_error() -> 
     )
     assert resp is not None
     assert resp["action"] == "handled"
-    assert "INTERNAL_CONFIRMATION_ERROR" in resp["reply"]
+    assert "INTERNAL_CONFIRMATION_ERROR" not in resp["reply"]
+    assert "prop_" not in resp["reply"]
+    assert "No pude confirmar si el cambio se guardó" in resp["reply"]
+    assert "duplicados" in resp["reply"].lower()
 
 
 def test_external_image_search_filters_by_color_and_resolution() -> None:

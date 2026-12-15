@@ -702,6 +702,14 @@ def build_plugin_components(
                 "result": result,
             }
         except Exception:
+            if match is None:
+                return {
+                    "action": "handled",
+                    "reply": (
+                        "No pude confirmar si el cambio se guardó. "
+                        "Revisaré el inventario antes de volver a intentarlo para evitar duplicados."
+                    ),
+                }
             return {
                 "action": "handled",
                 "reply": (
