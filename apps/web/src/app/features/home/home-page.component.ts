@@ -5,7 +5,6 @@ import { forkJoin } from 'rxjs';
 import { WHATSAPP_NUMBER } from '../../core/config/api-config';
 import { CategorySummary, ProductListItem } from '../../core/models/catalog.models';
 import { CatalogApiService } from '../../core/services/catalog-api.service';
-import { getPlaceholderPhoto } from '../../core/utils/media-placeholders';
 import { buildWhatsappInquiryUrl } from '../../core/utils/whatsapp-link';
 import { ProductCardComponent } from '../../shared/components/product-card/product-card.component';
 import { StateBannerComponent } from '../../shared/components/state-banner/state-banner.component';
@@ -143,13 +142,13 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
           </div>
 
           @if (loading()) {
-            <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4" aria-busy="true">
-              @for (item of [1, 2, 3, 4]; track item) {
-                <div class="aspect-[4/3] animate-pulse rounded-2xl bg-cream-warm"></div>
+            <div class="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5" aria-busy="true">
+              @for (item of [1, 2, 3, 4, 5, 6, 7, 8, 9]; track item) {
+                <div class="h-12 animate-pulse rounded-xl bg-cream-warm"></div>
               }
             </div>
           } @else if (categories().length === 0) {
-            <div class="mt-6">
+            <div class="mt-5">
               <app-state-banner
                 variant="empty"
                 title="Aún no hay categorías publicadas"
@@ -157,26 +156,23 @@ import { StateBannerComponent } from '../../shared/components/state-banner/state
               />
             </div>
           } @else {
-            <div class="mt-6 grid grid-cols-2 gap-4 lg:grid-cols-4">
+            <nav aria-label="Categorías del catálogo" class="mt-5 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-5">
               @for (cat of categories(); track cat.id) {
                 <a
                   [routerLink]="['/catalogo']"
                   [queryParams]="{ categoria: cat.slug }"
-                  class="group relative flex aspect-[4/3] flex-col justify-end overflow-hidden rounded-2xl border border-border bg-denim shadow-sm transition-transform duration-300 hover:-translate-y-1"
+                  class="group flex items-center justify-between gap-2 rounded-xl border border-border bg-white px-4 py-3 text-sm font-semibold text-denim shadow-[0_1px_3px_rgba(22,45,76,0.04)] transition-all hover:border-denim hover:bg-cream-warm/70 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-denim"
                 >
-                  <img
-                    [src]="categoryPhotoUrl(cat)"
-                    [alt]="cat.name"
-                    loading="lazy"
-                    class="absolute inset-0 h-full w-full object-cover object-center transition-transform duration-500 group-hover:scale-105"
-                  />
-                  <div class="absolute inset-0 bg-gradient-to-t from-denim-deep/95 via-denim/30 to-transparent"></div>
-                  <div class="relative z-10 p-4 text-white">
-                    <h3 class="font-editorial text-lg font-bold leading-tight">{{ cat.name }}</h3>
-                  </div>
+                  <span class="truncate">{{ cat.name }}</span>
+                  <span
+                    aria-hidden="true"
+                    class="text-xs text-ink-muted transition-transform group-hover:translate-x-0.5 group-hover:text-terracotta"
+                  >
+                    →
+                  </span>
                 </a>
               }
-            </div>
+            </nav>
           }
         </section>
 
@@ -268,10 +264,6 @@ export class HomePageComponent implements OnInit {
         this.loading.set(false);
       },
     });
-  }
-
-  categoryPhotoUrl(category: CategorySummary): string {
-    return getPlaceholderPhoto(`${category.slug} ${category.name}`).url;
   }
 
   onHeroImageError(event: Event): void {

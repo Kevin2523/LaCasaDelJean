@@ -117,6 +117,26 @@ describe('CatalogPageComponent (color filter UX)', () => {
     );
     expect(allColorsBtn).toBeTruthy();
     expect(allColorsBtn?.getAttribute('aria-pressed')).toBe('true');
+
+    const allSizesBtn = Array.from(host.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Todas las tallas')
+    );
+    expect(allSizesBtn).toBeTruthy();
+    expect(allSizesBtn?.getAttribute('aria-pressed')).toBe('true');
+
+    const allPricesBtn = Array.from(host.querySelectorAll('button')).find((btn) =>
+      btn.textContent?.includes('Todos los precios')
+    );
+    expect(allPricesBtn).toBeTruthy();
+    expect(allPricesBtn?.getAttribute('aria-pressed')).toBe('true');
+
+    const availabilityGroup = host.querySelector('[aria-label="Filtrar por disponibilidad"]');
+    const allAvailabilityBtn = Array.from(availabilityGroup?.querySelectorAll('button') ?? []).find(
+      (btn) => btn.textContent?.trim() === 'Todos'
+    );
+    expect(allAvailabilityBtn).toBeTruthy();
+    expect(allAvailabilityBtn?.getAttribute('aria-pressed')).toBe('true');
+
     expect(host.textContent).toContain('New Balance 530 Blanco');
   });
 

@@ -41,7 +41,7 @@ interface GalleryItem {
           (action)="loadProduct()"
         />
         <div class="mt-6 text-center">
-          <a routerLink="/catalogo" class="text-sm font-semibold text-denim hover:text-terracotta hover:underline">
+          <a routerLink="/" class="text-sm font-semibold text-denim hover:text-terracotta hover:underline">
             ← Volver al catálogo
           </a>
         </div>
@@ -49,12 +49,10 @@ interface GalleryItem {
         @if (product(); as p) {
         <!-- Breadcrumb -->
         <nav aria-label="Ruta de navegación" class="mb-6 flex flex-wrap items-center gap-2 text-xs text-ink-secondary">
-          <a routerLink="/" class="hover:text-denim hover:underline">Inicio</a>
-          <span aria-hidden="true">/</span>
-          <a routerLink="/catalogo" class="hover:text-denim hover:underline">Catálogo</a>
+          <a routerLink="/" class="hover:text-denim hover:underline">Catálogo</a>
           <span aria-hidden="true">/</span>
           <a
-            routerLink="/catalogo"
+            routerLink="/"
             [queryParams]="{ categoria: p.category.slug }"
             class="hover:text-denim hover:underline"
           >
@@ -67,12 +65,12 @@ interface GalleryItem {
         <div class="grid gap-10 md:grid-cols-12">
           <!-- Gallery Column -->
           <div class="md:col-span-6">
-            <div class="overflow-hidden rounded-2xl border border-border bg-cream-warm shadow-sm">
+            <div class="flex items-center justify-center overflow-hidden rounded-2xl border border-border bg-cream-warm p-3 shadow-sm sm:p-4">
               <img
                 [src]="activeImage().url"
                 [alt]="activeImage().alt"
                 (error)="onImageError($event, p)"
-                class="aspect-[4/5] w-full object-cover object-center"
+                class="block h-auto max-h-[380px] w-auto max-w-full rounded-xl object-contain sm:max-h-[460px] lg:max-h-[520px]"
               />
             </div>
 
@@ -84,7 +82,7 @@ interface GalleryItem {
                     (click)="selectedImageIndex.set(idx)"
                     [attr.aria-label]="'Ver imagen ' + (idx + 1)"
                     [attr.aria-current]="selectedImageIndex() === idx ? 'true' : null"
-                    class="overflow-hidden rounded-xl border-2 transition-all"
+                    class="flex aspect-square items-center justify-center overflow-hidden rounded-xl border-2 bg-cream-warm p-1 transition-all"
                     [ngClass]="
                       selectedImageIndex() === idx
                         ? 'border-terracotta ring-2 ring-terracotta/20'
@@ -95,7 +93,7 @@ interface GalleryItem {
                       [src]="img.url"
                       [alt]="img.alt"
                       (error)="onImageError($event, p)"
-                      class="aspect-square w-full object-cover"
+                      class="h-full w-full object-contain"
                     />
                   </button>
                 }

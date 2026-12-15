@@ -9,8 +9,8 @@ export const routes: Routes = [
   {
     path: '',
     loadComponent: () =>
-      import('./features/home/home-page.component').then((m) => m.HomePageComponent),
-    title: 'La Casa del Jean — Inicio',
+      import('./features/catalog/catalog-page.component').then((m) => m.CatalogPageComponent),
+    title: 'La Casa del Jean — Catálogo',
   },
   {
     path: 'catalogo',
